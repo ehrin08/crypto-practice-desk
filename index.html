@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crypto practice desk</title>
+<meta name="description" content="A practice crypto trading desk that uses pretend Philippine pesos. Watch coins with peso prices, place practice buys and sells, follow profit or loss, and keep a trade journal. No real money.">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23141517'/%3E%3Crect x='14.5' y='5' width='3' height='22' fill='%23ff4f00'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="band">
+ <div class="wrap">
+  <h1>Crypto practice desk</h1>
+  <p class="warn">Practice only. Pretend pesos, no real money, not financial advice.</p>
+  <div class="read">
+   <div><span>Account value</span><b id="r-total">—</b></div>
+   <div><span>Practice cash</span><b id="r-cash">—</b></div>
+   <div><span>Total profit or loss</span><b id="r-pl">—</b></div>
+   <div><span>Win rate on sells</span><b id="r-win">—</b></div>
+  </div>
+  <div class="scale" aria-hidden="true"><div class="ticks"></div><div class="start" id="sc-start"><i id="sc-start-l"></i></div><div class="ptr" id="sc-ptr"><i id="sc-ptr-l"></i></div></div>
+  <p class="small mut" id="save-note">Loading your saved practice account…</p>
+ </div>
+</header>
+
+<main class="band">
+ <div class="wrap grid">
+  <div style="display:grid;gap:28px">
+   <section class="card" aria-labelledby="h-watch">
+    <div class="row sp1"><h2 id="h-watch">Watchlist</h2><button class="ghost mini" id="p-refresh" type="button">Refresh prices</button></div>
+    <div class="pstat"><span><span class="dot" id="p-dot"></span><span id="p-text">Starting live prices…</span></span></div>
+    <table class="stack"><thead><tr><th>Coin</th><th class="n">Price</th><th class="n">24h</th><th>7 days</th><th></th></tr></thead><tbody id="watch"></tbody></table>
+    <div class="row" style="margin-top:14px">
+     <div style="flex:1 1 200px"><label class="f" for="w-add">Add a popular coin</label><select id="w-add"></select></div>
+     <button type="button" id="w-add-go" style="align-self:flex-end">Add</button>
+    </div>
+    <div class="row">
+     <div style="flex:1 1 200px"><label class="f" for="w-id">Or add by CoinGecko id, like pepe</label><input id="w-id" autocomplete="off" spellcheck="false"></div>
+     <button type="button" id="w-id-go" style="align-self:flex-end">Add</button>
+    </div>
+    <p class="msg mut" id="w-msg"></p>
+   </section>
+
+   <section class="card" aria-labelledby="h-hold">
+    <h2 id="h-hold">Holdings</h2>
+    <table class="stack"><thead><tr><th>Coin</th><th class="n">Amount</th><th class="n">Avg buy</th><th class="n">Now</th><th class="n">Value</th><th class="n">Profit or loss</th></tr></thead><tbody id="hold"></tbody></table>
+    <p class="empty" id="hold-empty">No coins yet. Place a practice buy to start.</p>
+   </section>
+  </div>
+
+  <aside class="ticket" aria-labelledby="h-tk">
+   <h2 id="h-tk">Practice trade</h2>
+   <div class="seg" role="radiogroup" aria-label="Buy or sell">
+    <label><input type="radio" name="side" id="t-buy" value="buy" checked><span>Buy</span></label>
+    <label><input type="radio" name="side" id="t-sell" value="sell"><span>Sell</span></label>
+   </div>
+   <label class="f" for="t-coin">Coin</label>
+   <select id="t-coin"></select>
+   <div style="margin-top:12px"><span class="small mut">Price now</span><div class="price" id="t-price">—</div><div class="small mut" id="t-held"></div></div>
+   <div id="t-man-wrap" hidden><label class="f" for="t-manual">No live price, so type one to practise with (₱)</label><input id="t-manual" type="number" inputmode="decimal" min="0" step="any"></div>
+   <label class="f" for="t-amt">Amount</label>
+   <div class="two"><input id="t-amt" type="number" inputmode="decimal" min="0" step="any" placeholder="1000"><select id="t-unit" aria-label="Amount unit"><option value="php">Pesos</option><option value="coin">Coins</option></select></div>
+   <div class="row" style="margin-top:8px"><button class="ghost mini" type="button" data-q="500">₱500</button><button class="ghost mini" type="button" data-q="1000">₱1,000</button><button class="ghost mini" type="button" data-q="5000">₱5,000</button><button class="ghost mini" type="button" id="t-all">Sell all</button></div>
+   <p class="small mut" id="t-prev" style="margin-top:10px"></p>
+   <label class="f" for="t-why">Why this trade? (goes in your journal)</label>
+   <textarea id="t-why" placeholder="Bitcoin dropped 5% today and I think it will bounce back this week."></textarea>
+   <button class="pri" type="button" id="t-go" style="width:100%;margin-top:14px" disabled>Place practice trade</button>
+   <p class="msg" id="t-msg" role="status"></p>
+  </aside>
+ </div>
+</main>
+
+<section class="band" aria-labelledby="h-bot" style="padding-top:0">
+ <div class="wrap card">
+  <div class="row sp1"><h2 id="h-bot" style="margin:0">Practice bot</h2><button type="button" id="b-power" class="pri">Turn bot on</button></div>
+  <div class="pstat" id="b-state" style="margin:10px 0 4px">The bot is off.</div>
+  <p class="small mut" style="max-width:75ch">Set simple rules and the bot trades your pretend pesos by itself. It checks each price update (about every 2 minutes) and only runs while this page is open, so keep the desk open in one tab. Each bot trade goes in your journal marked Bot.</p>
+  <div class="form3">
+   <div><label class="f" for="b-coin">Coin</label><select id="b-coin"></select></div>
+   <div><label class="f" for="b-amt">Buy this much each time (₱)</label><input id="b-amt" type="number" inputmode="decimal" min="0" step="any" value="1000"></div>
+   <div><label class="f" for="b-drop">Buy after it drops from its recent high (%)</label><input id="b-drop" type="number" inputmode="decimal" min="0" step="any" value="5"></div>
+   <div><label class="f" for="b-rise">Sell when it's up from the buy price (%)</label><input id="b-rise" type="number" inputmode="decimal" min="0" step="any" value="8"></div>
+   <div><label class="f" for="b-stop">Stop-loss: sell when it's down (%), optional</label><input id="b-stop" type="number" inputmode="decimal" min="0" step="any" value="10"></div>
+  </div>
+  <div class="row" style="margin-top:12px"><button type="button" id="b-add">Add rule</button><span class="msg mut" id="bot-msg" style="margin:0" role="status"></span></div>
+  <table class="stack" id="b-table" style="margin-top:14px" hidden><thead><tr><th>Coin</th><th>Rule</th><th>Now</th><th></th></tr></thead><tbody id="b-rules"></tbody></table>
+  <p class="empty" id="b-empty">No rules yet. Add one above, then turn the bot on.</p>
+  <h3 id="h-bt">Backtest a rule</h3>
+  <p class="small mut">See how a rule would have done on past prices, next to simply buying at the start and holding.</p>
+  <div class="row">
+   <div style="flex:2 1 240px"><label class="f" for="bt-rule">Rule</label><select id="bt-rule"></select></div>
+   <div style="flex:1 1 150px"><label class="f" for="bt-days">Period</label><select id="bt-days"><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></div>
+   <button type="button" class="pri" id="bt-go" style="align-self:flex-end">Run backtest</button>
+  </div>
+  <p class="msg" id="bt-msg" role="status"></p>
+  <div id="bt-out" hidden>
+   <p id="bt-head" style="font-size:18px;font-weight:500;max-width:70ch;margin:6px 0 14px"></p>
+   <div class="sum">
+    <div><span>Bot profit or loss</span><b id="bt-bot">—</b></div>
+    <div><span>Buy and hold</span><b id="bt-hold">—</b></div>
+    <div><span>Bot trades</span><b id="bt-n">—</b></div>
+    <div><span>Sells that made money</span><b id="bt-w">—</b></div>
+   </div>
+   <svg class="bt" id="bt-svg" role="img" aria-label="Past price line with the bot's buys and sells"></svg>
+   <p class="small mut" style="margin-top:6px">Green dots are where the bot would have bought, red dots where it would have sold.</p>
+   <p class="small mut" id="bt-note"></p>
+  </div>
+ </div>
+</section>
+
+<section class="band" aria-labelledby="h-j" style="padding-top:0">
+ <div class="wrap card">
+  <h2 id="h-j">Trade journal</h2>
+  <div class="sum">
+   <div><span>Trades</span><b id="j-n">0</b></div>
+   <div><span>Sells that made money</span><b id="j-w">—</b></div>
+   <div><span>Profit from sells</span><b id="j-real">—</b></div>
+   <div><span>Open profit or loss</span><b id="j-open">—</b></div>
+  </div>
+  <div id="journal"></div>
+  <p class="empty" id="j-empty">Your trades show up here. Write why you bought, then come back and note what happened.</p>
+ </div>
+</section>
+
+<section class="band" aria-labelledby="h-set" style="padding-top:0">
+ <div class="wrap card">
+  <h2 id="h-set">Practice account</h2>
+  <div class="row">
+   <div style="flex:1 1 220px"><label class="f" for="s-start">Starting balance (pretend ₱)</label><input id="s-start" type="number" inputmode="decimal" min="0" step="any"></div>
+   <button type="button" id="s-save" style="align-self:flex-end">Save balance</button>
+   <button type="button" class="ghost" id="s-reset" style="align-self:flex-end">Start over</button>
+  </div>
+  <p class="msg mut" id="s-msg"></p>
+
+  <h2 style="margin-top:22px" id="h-bk">Back up and move your account</h2>
+  <p class="small mut">Everything is saved in this browser only. Save a backup file to keep it safe, or to move it to another phone or computer.</p>
+  <div class="row">
+   <button type="button" id="b-export">Save backup file</button>
+   <button type="button" class="ghost" id="b-csv">Download journal as CSV</button>
+   <label class="filebtn"><input type="file" id="b-file" accept=".json,application/json"><span>Load backup file</span></label>
+  </div>
+  <p class="msg mut" id="b-msg" role="status"></p>
+
+  <footer>
+   <p>Prices come from CoinGecko's free public feed, in Philippine pesos. That feed limits how often it can be asked, so prices refresh about every 2 minutes while this page is open, and the page waits and tries again when CoinGecko is busy. Coin ids are the ones CoinGecko uses.</p>
+   <p>This page is a learning tool. It never touches a real exchange or wallet, and nothing here is advice to buy or sell.</p>
+  </footer>
+ </div>
+</section>
+
+<script src="app.js"></script>
+</body>
+</html>
