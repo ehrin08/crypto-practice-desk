@@ -246,6 +246,7 @@ function renderBot(opts){
  const B=S.profile.bot||{on:false,rules:[]},rs=B.rules||[];
  $('b-power').setAttribute('aria-checked',B.on);$('b-power-l').textContent=B.on?'On':'Off';$('b-power').setAttribute('aria-label','Practice bot '+(B.on?'on':'off'));$('tab-bot-on').hidden=!B.on;
  $('b-state').innerHTML='<span><span class="dot'+(B.on?' live':'')+'"></span>'+esc(B.on?(rs.some(r=>!r.off)?'The bot is on and checks each price update.':rs.length?'The bot is on, but every rule is paused.':'The bot is on, but it has no rules yet.'):'The bot is off.')+'</span>'+(botLast?'<span>'+esc(botLast)+'</span>':'');
+ $('b-state').hidden=!B.on&&!botLast;
  $('b-empty').hidden=rs.length>0;$('b-table').hidden=!rs.length;
  $('b-rules').innerHTML=rs.map(r=>{const m=meta(r.coin),pr=priceOf(r.coin);let st;
   if(r.off)st='Paused';
