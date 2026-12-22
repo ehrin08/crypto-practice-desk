@@ -153,7 +153,7 @@ function save(){try{localStorage.setItem(LS,JSON.stringify({profile:S.profile,tr
 function savePrices(){try{localStorage.setItem(LP,JSON.stringify({prices:S.prices,at:pricesAt}))}catch(e){}}
 
 /* ---------- prices from CoinGecko's free public API ---------- */
-function setP(state,text){$('p-dot').className='dot'+(state==='live'?' live':state==='bad'?' bad':'');$('p-text').textContent=text}
+function setP(state,text,fresh){$('p-dot').className='dot'+(state==='live'?' live':state==='bad'?' bad':'');$('p-text').textContent=text;if(fresh)replay($('p-dot'),'ping')}
 function wanted(){return [...new Set([...(S.profile.watchlist||[]),...held(),...(S.profile.bot?.rules||[]).map(r=>r.coin)])].sort()}
 function schedule(){
  clearTimeout(timer);if(document.hidden)return;
@@ -191,7 +191,7 @@ async function fetchPrices(manual){
     S.prices[x.id]={price,name:typeof x.name==='string'?x.name:x.id,sym:typeof x.symbol==='string'?x.symbol:'',ch:num(x.price_change_percentage_24h_in_currency??x.price_change_percentage_24h),spark:Array.isArray(x.sparkline_in_7d?.price)?x.sparkline_in_7d.price.filter(v=>typeof v==='number'):null}}
    backoff=0;pricesAt=Date.now();nextAllowed=pricesAt+MINGAP;wantIds=ids.join(',');savePrices();
    const miss=ids.filter(id=>!rows.some(x=>x?.id===id));
-   setP('live','Live from CoinGecko, updated '+hm(pricesAt)+'.'+(miss.length?' No price found for: '+miss.join(', ')+'. Check the coin id, or type a price on the ticket.':''));
+   setP('live','Live from CoinGecko, updated '+hm(pricesAt)+'.'+(miss.length?' No price found for: '+miss.join(', ')+'. Check the coin id, or type a price on the ticket.':''),true);
    render();botTick();
   }catch(e){
    backoff=Math.min(backoff?backoff*2:60000,600000);nextAllowed=Date.now()+backoff;
@@ -425,6 +425,8 @@ document.addEventListener('change',e=>{const t=e.target;if(t.id==='t-coin')rende
  if(t.id==='b-file')readImport(t.files?.[0]);
 });
 $('w-form').addEventListener('submit',e=>{e.preventDefault();if(addCoin($('w-id').value,$('w-msg')))$('w-id').value=''});
+// A note's body slides in only when you open it, not each time the journal redraws.
+document.addEventListener('click',e=>{const s=e.target.closest?.('details.note>summary');if(s)requestAnimationFrame(()=>{if(s.parentElement.open)replay(s.parentElement,'opening')})});
 document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset?.note){if(d.open)openNotes.add(d.dataset.note);else openNotes.delete(d.dataset.note)}},true);
 
 /* ---------- tabs ---------- */

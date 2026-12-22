@@ -328,11 +328,11 @@ td.fl-up{--fl:var(--up)}td.fl-dn{--fl:var(--dn)}
 @keyframes pop{from{opacity:0;transform:translateY(3px)}}
 
 /* journal note opens */
-details.note[open] .body{animation:enter .2s var(--ease)}
+details.note.opening[open] .body{animation:enter .2s var(--ease)}
 
-/* live price dot breathes slowly so you can tell the feed is on */
+/* live price dot pings once each time fresh prices arrive */
 .dot.live{position:relative}
-.dot.live::after{content:"";position:absolute;inset:0;border-radius:50%;background:var(--up);animation:ping 2.4s ease-out infinite}
+.dot.live.ping::after{content:"";position:absolute;inset:0;border-radius:50%;background:var(--up);animation:ping .9s ease-out both}
 @keyframes ping{0%{transform:scale(1);opacity:.5}70%,100%{transform:scale(2.6);opacity:0}}
 
 /* segmented control: the selected pill slides between options */
