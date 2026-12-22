@@ -13,6 +13,7 @@ const REFRESH=120000,   // normal refresh: every 2 minutes
       MINGAP=30000,     // never ask CoinGecko more than once per 30 s, even on button presses
       ID_RE=/^[a-z0-9][a-z0-9-]{0,80}$/;
 const S={profile:clone(DEF),trades:[],prices:{}};
+let editWL=false,tab='markets';const openNotes=new Set();
 let ready=false,pricesAt=0,nextAllowed=0,backoff=0,timer=null,inflight=null,wantIds='',botBusy=false,botLast='',btData=null,pendingBrm=null;const btCache={};
 
 function clone(o){return JSON.parse(JSON.stringify(o))}
@@ -56,19 +57,19 @@ function render(){
  $('r-cash').textContent=php(L.cash);
  const pl=L.total-start;$('r-pl').textContent=sgn(pl);$('r-pl').className=cls(pl);
  $('r-win').textContent=L.sells?Math.round(L.wins/L.sells*100)+'%':'—';
- const max=Math.max(start*2,L.total*1.1,1);
- $('sc-start').style.left=(start/max*100)+'%';$('sc-start-l').textContent='Start '+php(start);
- $('sc-ptr').style.left=Math.min(100,Math.max(0,L.total/max*100))+'%';$('sc-ptr-l').textContent='Now '+php(L.total);
+ if(start>0&&Math.abs(pl)>0.004)$('r-pl').innerHTML=esc(sgn(pl))+' <small>'+esc(pct(pl/start*100))+'</small>';
 
  const wl=S.profile.watchlist||[];
- $('watch').innerHTML=wl.length?wl.map(id=>{const m=meta(id),p=S.prices[id],pr=priceOf(id),ch=p?.ch;const sp=p?.spark;return `<tr>
+ const sel=$('t-coin').value,loading=!pricesAt;
+ $('watch').innerHTML=wl.length?wl.map(id=>{const m=meta(id),p=S.prices[id],pr=priceOf(id),ch=p?.ch;const sp=p?.spark;return `<tr class="${id===sel?'sel':''}">
   <td class="coin"><b>${esc(m.name)}</b><span>${esc(m.sym)}</span></td>
-  <td class="n">${pr.v?esc(php(pr.v))+(pr.live?'':' <span class="mut small">typed</span>'):'<span class="mut">—</span>'}</td>
-  <td class="n ${ch==null?'':ch>=0?'up':'dn'}">${esc(pct(ch))}</td>
-  <td>${spark(sp,Array.isArray(sp)&&sp.length?sp[sp.length-1]>=sp[0]:true)}</td>
-  <td class="n"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="mini" type="button" data-trade="${esc(id)}">Trade</button><button class="mini ghost" type="button" data-rm="${esc(id)}" aria-label="Remove ${esc(m.name)}">Remove</button></div></td></tr>`}).join(''):'<tr><td colspan="5" class="mut">Your watchlist is empty. Add a coin below.</td></tr>';
+  <td class="n">${pr.v?esc(php(pr.v))+(pr.live?'':'<span class="typed">typed</span>'):loading?'<span class="sk" aria-label="Loading"></span>':'<span class="mut">—</span>'}</td>
+  <td class="n ${ch==null?'':ch>=0?'up':'dn'}">${ch==null&&loading?'<span class="sk s"></span>':esc(pct(ch))}</td>
+  <td class="hide-sm">${spark(sp,Array.isArray(sp)&&sp.length?sp[sp.length-1]>=sp[0]:true)}</td>
+  <td class="n"><div class="acts">${editWL?`<button class="btn sm danger" type="button" data-rm="${esc(id)}" aria-label="Remove ${esc(m.name)}">Remove</button>`:`<button class="btn quiet sm" type="button" data-trade="${esc(id)}" aria-label="Trade ${esc(m.name)}">Trade</button>`}</div></td></tr>`}).join(''):'<tr><td colspan="5" class="empty">Your watchlist is empty. Add a coin below, like Bitcoin.</td></tr>';
+ $('w-edit').textContent=editWL?'Done':'Edit';$('w-edit').setAttribute('aria-pressed',editWL);$('w-edit').hidden=!wl.length&&!editWL;
 
- $('w-add').innerHTML=POP.filter(x=>!wl.includes(x[0])).map(x=>`<option value="${x[0]}">${esc(x[1])} (${x[2]})</option>`).join('')||'<option value="">All popular coins added</option>';
+ $('w-list').innerHTML=POP.filter(x=>!wl.includes(x[0])).map(x=>`<option value="${x[0]}">${esc(x[1])} (${x[2]})</option>`).join('');
 
  const hs=Object.entries(L.pos).filter(([,p])=>p.qty>0);
  $('hold-empty').hidden=hs.length>0;
@@ -85,20 +86,21 @@ function render(){
 
  const T=[...S.trades].sort((a,b)=>b.at-a.at);
  $('j-n').textContent=T.length;
- $('j-w').textContent=L.sells?`${L.wins} of ${L.sells}`:'—';
  $('j-real').textContent=sgn(L.realized);$('j-real').className=cls(L.realized);
  $('j-open').textContent=sgn(L.open);$('j-open').className=cls(L.open);
  $('j-empty').hidden=T.length>0;
+ $('tab-j-n').textContent=T.length;$('tab-j-n').hidden=!T.length;
  if(document.activeElement!==$('s-start'))$('s-start').value=start;
  const open=document.activeElement?.id;
  if(open&&open.startsWith('o-'))return;
  const keep={};document.querySelectorAll('#journal textarea').forEach(t=>{if(t.dataset.dirty)keep[t.id]=t.value});
- $('journal').innerHTML=T.map(t=>{const m=meta(t.coin),r=L.real[t.id];return `<article class="entry">
+ $('journal').innerHTML=T.map(t=>{const m=meta(t.coin),r=L.real[t.id],o=(t.outcome||'').trim();return `<article class="entry">
   <div class="hd"><span class="tag ${t.side==='buy'?'buy':'sell'}">${t.side==='buy'?'Buy':'Sell'}</span>${t.bot?'<span class="tag bot">Bot</span>':''}<b>${esc(m.name)}</b><span>${esc(fq(t.qty))} at ${esc(php(t.price))}</span><span class="mut">${esc(php(t.total))}</span>${r!=null?`<span class="${cls(r)}">${esc(sgn(r))}</span>`:''}<span class="mut small">${esc(new Date(t.at).toLocaleString('en-PH',{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}))}${t.src==='manual'?' · typed price':''}</span></div>
-  ${t.why?`<p style="margin:0"><span class="mut">Why:</span> ${esc(t.why)}</p>`:''}
-  <label class="f" for="o-${esc(t.id)}" style="margin:0">What happened, and what you learned</label>
-  <textarea id="o-${esc(t.id)}" data-out="${esc(t.id)}">${esc(t.outcome||'')}</textarea>
-  <div class="row"><button class="mini" type="button" data-save="${esc(t.id)}">Save note</button><button class="mini ghost" type="button" data-del="${esc(t.id)}">Delete trade</button><span class="small mut" id="n-${esc(t.id)}"></span></div></article>`}).join('');
+  ${t.why?`<p class="why"><span>Why:</span> ${esc(t.why)}</p>`:''}
+  <details class="note" data-note="${esc(t.id)}"${openNotes.has(t.id)?' open':''}><summary>${o?'Your note: <span class="prev">'+esc(o.length>70?o.slice(0,70)+'…':o)+'</span>':'Add what happened'}</summary>
+  <div class="body"><label class="f" for="o-${esc(t.id)}" style="margin:0">What happened, and what you learned</label>
+  <textarea id="o-${esc(t.id)}" data-out="${esc(t.id)}" rows="3">${esc(t.outcome||'')}</textarea>
+  <div class="row"><button class="btn sm" type="button" data-save="${esc(t.id)}">Save note</button><button class="btn quiet sm" type="button" data-del="${esc(t.id)}">Delete trade</button><span class="saved" id="n-${esc(t.id)}" role="status"></span></div></div></details></article>`}).join('');
  for(const [k,v] of Object.entries(keep)){const e=$(k);if(e){e.value=v;e.dataset.dirty=1}}
  labelCells();
 }
@@ -121,8 +123,8 @@ function ticket(L=ledger()){
  $('t-go').textContent=sell?'Place practice sell':'Place practice buy';
 }
 
-function note(t){$('save-note').textContent=t}
-function tmsg(t,bad){$('t-msg').textContent=t;$('t-msg').className='msg'+(bad?' dn':'')}
+function note(t){$('save-note').textContent=t;$('save-note').hidden=!t}
+function tmsg(t,bad){$('t-msg').textContent=t;$('t-msg').className='msg'+(bad?' bad':' ok')}
 
 /* ---------- storage (this browser only) ---------- */
 function validTrade(x){return x&&typeof x==='object'&&typeof x.id==='string'&&x.id.length<=64&&typeof x.coin==='string'&&ID_RE.test(x.coin)&&(x.side==='buy'||x.side==='sell')&&num(x.qty)>0&&num(x.price)>0&&num(x.total)>0&&num(x.at)>0}
@@ -197,8 +199,8 @@ async function fetchPrices(manual){
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedule();else clearTimeout(timer)});
 
 /* ---------- practice bot ---------- */
-function bmsg(t,bad){$('bot-msg').textContent=t;$('bot-msg').className='msg'+(bad?' dn':' mut')}
-function btm(t,bad){$('bt-msg').textContent=t;$('bt-msg').className='msg'+(bad?' dn':'')}
+function bmsg(t,bad){$('bot-msg').textContent=t;$('bot-msg').className='msg inl'+(bad?' bad':'')}
+function btm(t,bad){$('bt-msg').textContent=t;$('bt-msg').className='msg'+(bad?' bad':'')}
 function pc(n){return (+n).toLocaleString('en-PH',{maximumFractionDigits:2})+'%'}
 function ruleText(r){return 'Buy '+php(r.amt)+' after a '+pc(r.drop)+' drop from its recent high. Sell at +'+pc(r.rise)+(r.stop>0?', or at a '+pc(r.stop)+' loss':'')+'.'}
 // One price step for one rule. Changes the rule's state and returns a buy or sell, or null.
@@ -242,7 +244,7 @@ function botTick(){
 }
 function renderBot(opts){
  const B=S.profile.bot||{on:false,rules:[]},rs=B.rules||[];
- $('b-power').textContent=B.on?'Turn bot off':'Turn bot on';$('b-power').className=B.on?'':'pri';
+ $('b-power').setAttribute('aria-checked',B.on);$('b-power-l').textContent=B.on?'On':'Off';$('b-power').setAttribute('aria-label','Practice bot '+(B.on?'on':'off'));$('tab-bot-on').hidden=!B.on;
  $('b-state').innerHTML='<span><span class="dot'+(B.on?' live':'')+'"></span>'+esc(B.on?(rs.some(r=>!r.off)?'The bot is on and checks each price update.':rs.length?'The bot is on, but every rule is paused.':'The bot is on, but it has no rules yet.'):'The bot is off.')+'</span>'+(botLast?'<span>'+esc(botLast)+'</span>':'');
  $('b-empty').hidden=rs.length>0;$('b-table').hidden=!rs.length;
  $('b-rules').innerHTML=rs.map(r=>{const m=meta(r.coin),pr=priceOf(r.coin);let st;
@@ -251,7 +253,7 @@ function renderBot(opts){
   else if(r.short)st='Waiting: not enough practice cash for '+php(r.amt);
   else if(r.hi>0)st='Buys at or below '+php(r.hi*(1-r.drop/100))+'. Recent high '+php(r.hi)+'.';
   else st=B.on?'Waiting for the next price':'Starts watching when the bot is on';
-  return `<tr><td class="coin"><b>${esc(m.name)}</b><span>${esc(m.sym)}</span></td><td>${esc(ruleText(r))}</td><td>${esc(st)}</td><td class="n"><div class="row" style="justify-content:flex-end"><button class="mini" type="button" data-bt="${esc(r.id)}">Backtest</button><button class="mini ghost" type="button" data-bpause="${esc(r.id)}">${r.off?'Resume':'Pause'}</button><button class="mini ghost" type="button" data-brm="${esc(r.id)}">${pendingBrm===r.id?'Tap again to remove':'Remove'}</button></div></td></tr>`}).join('');
+  return `<tr><td class="coin"><b>${esc(m.name)}</b><span>${esc(m.sym)}</span></td><td>${esc(ruleText(r))}</td><td>${esc(st)}</td><td class="n"><div class="acts"><button class="btn quiet sm" type="button" data-bt="${esc(r.id)}">Backtest</button><button class="btn quiet sm" type="button" data-bpause="${esc(r.id)}">${r.off?'Resume':'Pause'}</button><button class="btn quiet sm" type="button" data-brm="${esc(r.id)}">${pendingBrm===r.id?'Tap again to remove':'Remove'}</button></div></td></tr>`}).join('');
  const bc=$('b-coin').value;$('b-coin').innerHTML=opts.length?opts.map(id=>`<option value="${esc(id)}">${esc(meta(id).name)}</option>`).join(''):'<option value="">Add a coin to your watchlist first</option>';if(opts.includes(bc))$('b-coin').value=bc;
  const br=$('bt-rule').value;$('bt-rule').innerHTML=rs.length?rs.map(r=>`<option value="${esc(r.id)}">${esc(meta(r.coin).name+': buy on a '+pc(r.drop)+' drop, sell at +'+pc(r.rise)+(r.stop>0?', stop at '+pc(r.stop):''))}</option>`).join(''):'<option value="">Add a rule first</option>';if(rs.some(r=>r.id===br))$('bt-rule').value=br;
 }
@@ -306,7 +308,7 @@ function drawBT(){
 if(typeof ResizeObserver==='function')new ResizeObserver(()=>drawBT()).observe($('bt-svg'));
 
 function botClick(b){
- if(b.dataset.bt){$('bt-rule').value=b.dataset.bt;$('h-bt').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});runBT();return true}
+ if(b.dataset.bt){$('bt-rule').value=b.dataset.bt;$('h-bt').closest('.card').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});runBT();return true}
  if(b.dataset.bpause){const id=b.dataset.bpause,B=S.profile.bot;B.rules=B.rules.map(r=>r.id===id?{...r,off:!r.off,hi:r.off&&!(r.qty>0)?null:r.hi,short:false}:r);save();render();return true}
  if(b.dataset.brm){const id=b.dataset.brm,B=S.profile.bot;if(pendingBrm!==id){pendingBrm=id;b.textContent='Tap again to remove';setTimeout(()=>{if(pendingBrm===id){pendingBrm=null;render()}},4000);return true}
   pendingBrm=null;const had=B.rules.find(r=>r.id===id)?.qty>0;B.rules=B.rules.filter(r=>r.id!==id);save();render();bmsg(had?'Rule removed. Coins it bought stay in your holdings.':'Rule removed.');schedule();return true}
@@ -327,11 +329,15 @@ function botClick(b){
 }
 
 /* ---------- actions ---------- */
-function addCoin(id,msgEl){
- id=String(id||'').trim().toLowerCase();
- if(!ID_RE.test(id)){msgEl.textContent='Use the coin id from CoinGecko, in small letters, like bitcoin or pepe.';return false}
+function addCoin(raw,msgEl){
+ let id=String(raw||'').trim().toLowerCase();
+ const pop=POP.find(x=>x[0]===id||x[1].toLowerCase()===id||x[2].toLowerCase()===id||(x[1]+' ('+x[2]+')').toLowerCase()===id);
+ if(pop)id=pop[0];
+ msgEl.className='msg';
+ if(!id){msgEl.textContent='Type a coin name, like Bitcoin, or a CoinGecko id, like pepe.';msgEl.className='msg bad';return false}
+ if(!ID_RE.test(id)){msgEl.textContent='Use the coin id from CoinGecko, in small letters with dashes, like shiba-inu or pepe.';msgEl.className='msg bad';return false}
  if(S.profile.watchlist.includes(id)){msgEl.textContent='That coin is already on your list.';return false}
- S.profile.watchlist=[...S.profile.watchlist,id];msgEl.textContent='';save();render();schedule();return true;
+ S.profile.watchlist=[...S.profile.watchlist,id];msgEl.textContent='Added '+meta(id).name+'. Its price shows on the next update.';save();render();schedule();return true;
 }
 function place(){
  if(!ready)return tmsg('Still loading your saved account.',1);
@@ -380,28 +386,28 @@ async function readImport(file){
  bm.innerHTML='';
  const p=document.createElement('span');
  p.textContent=`This backup has ${pendingImport.trades.length} trade${pendingImport.trades.length===1?'':'s'}${skipped?` (${skipped} damaged one${skipped===1?'':'s'} left out)`:''} and a starting balance of ${php(pendingImport.profile.startBalance)}. Loading it replaces what's on this page now. `;
- const b=document.createElement('button');b.type='button';b.className='mini pri';b.id='b-confirm';b.textContent='Replace with this backup';
- const c=document.createElement('button');c.type='button';c.className='mini ghost';c.id='b-cancel';c.textContent='Cancel';
- bm.append(p,b,' ',c);
+ const b=document.createElement('button');b.type='button';b.className='btn sm pri';b.id='b-confirm';b.textContent='Replace with this backup';
+ const c=document.createElement('button');c.type='button';c.className='btn sm quiet';c.id='b-cancel';c.textContent='Cancel';
+ const w=document.createElement('div');w.className='row';w.style.marginTop='8px';w.append(b,c);bm.append(p,w);
 }
 
 document.addEventListener('click',ev=>{
  const b=ev.target.closest('button');if(!b)return;
  if(botClick(b))return;
- if(b.dataset.trade){$('t-coin').value=b.dataset.trade;ticket();$('t-amt').focus();return}
- if(b.dataset.rm){S.profile.watchlist=S.profile.watchlist.filter(x=>x!==b.dataset.rm);save();render();schedule();return}
+ if(b.dataset.trade){$('t-coin').value=b.dataset.trade;ticket();render();if(matchMedia('(max-width:959px)').matches)$('ticket').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});$('t-amt').focus({preventScroll:true});return}
+ if(b.getAttribute('role')==='tab'){showTab(b.getAttribute('aria-controls'),true);return}
+ if(b.dataset.rm){const nm=meta(b.dataset.rm).name;S.profile.watchlist=S.profile.watchlist.filter(x=>x!==b.dataset.rm);if(!S.profile.watchlist.length)editWL=false;save();render();schedule();$('w-msg').className='msg';$('w-msg').textContent='Removed '+nm+'.';return}
  if(b.dataset.q){$('t-unit').value='php';$('t-amt').value=b.dataset.q;ticket();return}
  if(b.dataset.save){const id=b.dataset.save,i=S.trades.findIndex(x=>x.id===id),ta=$('o-'+id);if(i<0||!ta)return;S.trades[i]={...S.trades[i],outcome:ta.value.slice(0,4000)};delete ta.dataset.dirty;save();render();const s=$('n-'+id);if(s)s.textContent='Saved';return}
  if(b.dataset.del){const id=b.dataset.del;if(pendingDel!==id){pendingDel=id;b.textContent='Tap again to delete';setTimeout(()=>{if(pendingDel===id){pendingDel=null;b.textContent='Delete trade'}},4000);return}pendingDel=null;S.trades=S.trades.filter(x=>x.id!==id);save();render();schedule();return}
  switch(b.id){
   case 't-go':place();break;
   case 't-all':{const h=ledger().pos[$('t-coin').value]?.qty||0;$('t-unit').value='coin';$('t-amt').value=h?String(+h.toFixed(10)):'';ticket();break}
-  case 'w-add-go':if($('w-add').value)addCoin($('w-add').value,$('w-msg'));break;
-  case 'w-id-go':if(addCoin($('w-id').value,$('w-msg')))$('w-id').value='';break;
+  case 'w-edit':editWL=!editWL;render();break;
   case 'p-refresh':fetchPrices(true);break;
-  case 's-save':{const v=num($('s-start').value);if(!(v>=0)){$('s-msg').textContent='Enter a starting balance in pesos.';break}S.profile.startBalance=v;save();render();$('s-msg').textContent='Starting balance saved.';break}
-  case 's-reset':{if(!pendingReset){pendingReset=true;b.textContent='Tap again to delete all trades';$('s-msg').textContent='This deletes every practice trade and journal note. Your watchlist and balance stay. Save a backup file first if you want to keep them.';setTimeout(()=>{pendingReset=false;b.textContent='Start over'},5000);break}
-   pendingReset=false;b.textContent='Start over';S.trades=[];save();render();$('s-msg').textContent='Practice account reset.';schedule();break}
+  case 's-save':{const v=num($('s-start').value);if(!(v>=0)){$('s-msg').className='msg bad';$('s-msg').textContent='Enter a starting balance in pesos.';break}S.profile.startBalance=v;save();render();$('s-msg').className='msg ok';$('s-msg').textContent='Starting balance saved.';break}
+  case 's-reset':{if(!pendingReset){pendingReset=true;b.textContent='Tap again to delete all trades';$('r-msg').className='msg';$('r-msg').textContent=S.trades.length?'This deletes '+S.trades.length+' trade'+(S.trades.length===1?'':'s')+'. Save a backup file first if you want to keep them.':'There are no trades to delete yet.';setTimeout(()=>{pendingReset=false;b.textContent='Start over'},5000);break}
+   pendingReset=false;b.textContent='Start over';S.trades=[];openNotes.clear();save();render();$('r-msg').className='msg ok';$('r-msg').textContent='Practice account reset. Your cash is back to '+php(num(S.profile.startBalance)??0)+'.';schedule();break}
   case 'b-export':exportJSON();break;
   case 'b-csv':exportCSV();break;
   case 'b-confirm':if(pendingImport){S.profile=pendingImport.profile;S.trades=pendingImport.trades;pendingImport=null;save();render();$('b-msg').textContent='Backup loaded.';$('b-file').value='';schedule()}break;
@@ -409,16 +415,43 @@ document.addEventListener('click',ev=>{
  }
 });
 document.addEventListener('input',e=>{const t=e.target;if(t.dataset?.out)t.dataset.dirty=1;if(['t-amt','t-unit','t-buy','t-sell','t-coin'].includes(t.id))ticket()});
-document.addEventListener('change',e=>{const t=e.target;if(['t-coin','t-buy','t-sell','t-unit'].includes(t.id))ticket();
+document.addEventListener('change',e=>{const t=e.target;if(t.id==='t-coin')render();else if(['t-buy','t-sell','t-unit'].includes(t.id))ticket();
  if(t.id==='t-manual'){const id=$('t-coin').value,v=num(t.value);if(!id)return;S.profile.manual={...(S.profile.manual||{})};if(v>0)S.profile.manual[id]=v;else delete S.profile.manual[id];save();render()}
  if(t.id==='b-file')readImport(t.files?.[0]);
 });
-$('w-id').addEventListener('keydown',e=>{if(e.key==='Enter')$('w-id-go').click()});
+$('w-form').addEventListener('submit',e=>{e.preventDefault();if(addCoin($('w-id').value,$('w-msg')))$('w-id').value=''});
+document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset?.note){if(d.open)openNotes.add(d.dataset.note);else openNotes.delete(d.dataset.note)}},true);
+
+/* ---------- tabs ---------- */
+const TABS=['markets','bot','journal-panel','account'],HASH={markets:'',bot:'bot','journal-panel':'journal',account:'account'};
+function showTab(id,user){
+ if(!TABS.includes(id))id='markets';tab=id;
+ for(const t of TABS){const on=t===id,b=document.querySelector(`[aria-controls="${t}"]`);$(t).hidden=!on;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1}
+ if(user){const h=HASH[id];history.replaceState(null,'',h?'#'+h:location.pathname+location.search);
+  const nav=document.querySelector('.tabs'),sticky=getComputedStyle(nav).position==='sticky',top=document.querySelector('main').getBoundingClientRect().top+scrollY-(sticky?nav.offsetHeight:0);
+  if(scrollY>top)scrollTo({top})}
+ if(id==='bot')requestAnimationFrame(drawBT);
+}
+function tabFromHash(){const h=location.hash.slice(1);return Object.keys(HASH).find(k=>HASH[k]===h&&h)||'markets'}
+document.querySelector('[role=tablist]').addEventListener('keydown',e=>{
+ const i=TABS.indexOf(tab);let j=null;
+ if(e.key==='ArrowRight')j=(i+1)%TABS.length;else if(e.key==='ArrowLeft')j=(i+TABS.length-1)%TABS.length;else if(e.key==='Home')j=0;else if(e.key==='End')j=TABS.length-1;
+ if(j==null)return;e.preventDefault();showTab(TABS[j],true);document.querySelector(`[aria-controls="${TABS[j]}"]`).focus();
+});
+addEventListener('hashchange',()=>showTab(tabFromHash()));
+
+/* ---------- look (Classic or iOS) ---------- */
+const LT='crypto-practice-desk-theme';
+function themeColor(){const m=document.querySelector('meta[name=theme-color]');if(m)m.content=getComputedStyle(document.body).backgroundColor}
+function setTheme(t,store){t=t==='ios'?'ios':'classic';document.documentElement.dataset.theme=t;$('th-'+t).checked=true;if(store)try{localStorage.setItem(LT,t)}catch(e){}themeColor();requestAnimationFrame(drawBT)}
+document.addEventListener('change',e=>{if(e.target.name==='theme')setTheme(e.target.value,true)});
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',themeColor);
 addEventListener('storage',e=>{if(e.key===LS){load();render()}});
 
 /* ---------- start ---------- */
 load();ready=true;
-note('Saved in this browser only. Use "Save backup file" below to keep a copy or move it to another device.');
+setTheme(document.documentElement.dataset.theme,false);
+showTab(tabFromHash());
 render();
 if(pricesAt)setP('', 'Showing prices from '+hm(pricesAt)+'. Updating…');
 fetchPrices(false);
