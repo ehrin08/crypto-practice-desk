@@ -13,16 +13,16 @@ const REFRESH=120000,   // normal refresh: every 2 minutes
       MINGAP=30000,     // never ask CoinGecko more than once per 30 s, even on button presses
       ID_RE=/^[a-z0-9][a-z0-9-]{0,80}$/;
 const S={profile:clone(DEF),trades:[],prices:{}};
-let editWL=false,tab='markets';const openNotes=new Set();
+let editWL=false,tab='panel-markets';const openNotes=new Set();
 let ready=false,pricesAt=0,nextAllowed=0,backoff=0,timer=null,inflight=null,wantIds='',botBusy=false,botLast='',btData=null,pendingBrm=null;const btCache={};
 
 function clone(o){return JSON.parse(JSON.stringify(o))}
 function num(v){const n=typeof v==='string'?parseFloat(v):v;return typeof n==='number'&&isFinite(n)?n:null}
 function php(n){if(n==null||!isFinite(n))return '—';const a=Math.abs(n),d=a>=1||a===0?2:a>=0.01?4:8;return new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP',minimumFractionDigits:d,maximumFractionDigits:d}).format(n)}
-function sgn(n){return n==null||!isFinite(n)?'—':(n>0.004?'+':'')+php(n)}
+function sgn(n){if(n==null||!isFinite(n))return '—';if(Math.abs(n)<0.005)n=0;return (n>0?'+':'')+new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP',minimumFractionDigits:2,maximumFractionDigits:2}).format(n)}
 function cls(n){return n>0.004?'up':n<-0.004?'dn':''}
 function fq(n){return (+n).toLocaleString('en-PH',{maximumFractionDigits:8})}
-function pct(n){return n==null?'—':(n>0?'+':'')+n.toFixed(2)+'%'}
+function pct(n){if(n==null||!isFinite(n))return '—';if(Math.abs(n)<0.005)return '0.00%';return (n>0?'+':'')+n.toFixed(2)+'%'}
 function hm(t){return new Date(t).toLocaleTimeString('en-PH',{hour:'numeric',minute:'2-digit'})}
 function meta(id){const p=S.prices[id];if(p)return{name:p.name||id,sym:(p.sym||'').toUpperCase()};const q=POP.find(x=>x[0]===id);return q?{name:q[1],sym:q[2]}:{name:id,sym:''}}
 function priceOf(id){const p=S.prices[id]?.price;if(p>0)return{v:p,live:true};const m=num(S.profile.manual?.[id]);return m>0?{v:m,live:false}:{v:null,live:false}}
@@ -424,16 +424,16 @@ $('w-form').addEventListener('submit',e=>{e.preventDefault();if(addCoin($('w-id'
 document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset?.note){if(d.open)openNotes.add(d.dataset.note);else openNotes.delete(d.dataset.note)}},true);
 
 /* ---------- tabs ---------- */
-const TABS=['markets','bot','journal-panel','account'],HASH={markets:'',bot:'bot','journal-panel':'journal',account:'account'};
+const TABS=['panel-markets','panel-bot','panel-journal','panel-account'],HASH={'panel-markets':'','panel-bot':'bot','panel-journal':'journal','panel-account':'account'};
 function showTab(id,user){
- if(!TABS.includes(id))id='markets';tab=id;
+ if(!TABS.includes(id))id='panel-markets';tab=id;
  for(const t of TABS){const on=t===id,b=document.querySelector(`[aria-controls="${t}"]`);$(t).hidden=!on;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1}
  if(user){const h=HASH[id];history.replaceState(null,'',h?'#'+h:location.pathname+location.search);
   const nav=document.querySelector('.tabs'),sticky=getComputedStyle(nav).position==='sticky',top=document.querySelector('main').getBoundingClientRect().top+scrollY-(sticky?nav.offsetHeight:0);
   if(scrollY>top)scrollTo({top})}
- if(id==='bot')requestAnimationFrame(drawBT);
+ if(id==='panel-bot')requestAnimationFrame(drawBT);
 }
-function tabFromHash(){const h=location.hash.slice(1);return Object.keys(HASH).find(k=>HASH[k]===h&&h)||'markets'}
+function tabFromHash(){const h=location.hash.slice(1);return Object.keys(HASH).find(k=>HASH[k]===h&&h)||'panel-markets'}
 document.querySelector('[role=tablist]').addEventListener('keydown',e=>{
  const i=TABS.indexOf(tab);let j=null;
  if(e.key==='ArrowRight')j=(i+1)%TABS.length;else if(e.key==='ArrowLeft')j=(i+TABS.length-1)%TABS.length;else if(e.key==='Home')j=0;else if(e.key==='End')j=TABS.length-1;
@@ -452,7 +452,7 @@ addEventListener('storage',e=>{if(e.key===LS){load();render()}});
 /* ---------- start ---------- */
 load();ready=true;
 setTheme(document.documentElement.dataset.theme,false);
-showTab(tabFromHash());
+showTab(tabFromHash());if(location.hash)scrollTo(0,0);
 render();
 if(pricesAt)setP('', 'Showing prices from '+hm(pricesAt)+'. Updating…');
 fetchPrices(false);

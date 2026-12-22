@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -46,17 +46,17 @@
 
 <nav class="tabs" aria-label="Sections">
  <div class="wrap" role="tablist" aria-label="Sections">
-  <button type="button" role="tab" id="tab-markets" aria-controls="markets" aria-selected="true"><svg class="ic" aria-hidden="true"><use href="#i-markets"/></svg><span>Markets</span></button>
-  <button type="button" role="tab" id="tab-bot" aria-controls="bot" aria-selected="false" tabindex="-1"><svg class="ic" aria-hidden="true"><use href="#i-bot"/></svg><span>Bot</span><i class="pip" id="tab-bot-on" hidden></i></button>
-  <button type="button" role="tab" id="tab-journal" aria-controls="journal-panel" aria-selected="false" tabindex="-1"><svg class="ic" aria-hidden="true"><use href="#i-journal"/></svg><span>Journal</span><b class="count" id="tab-j-n" hidden></b></button>
-  <button type="button" role="tab" id="tab-account" aria-controls="account" aria-selected="false" tabindex="-1"><svg class="ic" aria-hidden="true"><use href="#i-account"/></svg><span>Account</span></button>
+  <button type="button" role="tab" id="tab-markets" aria-controls="panel-markets" aria-selected="true"><svg class="ic" aria-hidden="true"><use href="#i-markets"/></svg><span>Markets</span></button>
+  <button type="button" role="tab" id="tab-bot" aria-controls="panel-bot" aria-selected="false" tabindex="-1"><svg class="ic" aria-hidden="true"><use href="#i-bot"/></svg><span>Bot</span><i class="pip" id="tab-bot-on" hidden></i></button>
+  <button type="button" role="tab" id="tab-journal" aria-controls="panel-journal" aria-selected="false" tabindex="-1"><svg class="ic" aria-hidden="true"><use href="#i-journal"/></svg><span>Journal</span><b class="count" id="tab-j-n" hidden></b></button>
+  <button type="button" role="tab" id="tab-account" aria-controls="panel-account" aria-selected="false" tabindex="-1"><svg class="ic" aria-hidden="true"><use href="#i-account"/></svg><span>Account</span></button>
  </div>
 </nav>
 
 <main class="wrap">
 
 <!-- Markets: watchlist, holdings and the trade ticket -->
-<section class="panel" id="markets" role="tabpanel" aria-labelledby="tab-markets">
+<section class="panel" id="panel-markets" role="tabpanel" aria-labelledby="tab-markets">
  <div class="grid">
   <div class="col">
    <section class="card" aria-labelledby="h-watch">
@@ -110,7 +110,7 @@
 </section>
 
 <!-- Bot: rules and backtest -->
-<section class="panel" id="bot" role="tabpanel" aria-labelledby="tab-bot" hidden>
+<section class="panel" id="panel-bot" role="tabpanel" aria-labelledby="tab-bot" hidden>
  <div class="stackcol">
   <section class="card" aria-labelledby="h-bot">
    <div class="head">
@@ -160,7 +160,7 @@
 </section>
 
 <!-- Journal -->
-<section class="panel" id="journal-panel" role="tabpanel" aria-labelledby="tab-journal" hidden>
+<section class="panel" id="panel-journal" role="tabpanel" aria-labelledby="tab-journal" hidden>
  <section class="card" aria-labelledby="h-j">
   <div class="head"><h2 id="h-j">Trade journal</h2><button type="button" class="btn quiet sm" id="b-csv">Download CSV</button></div>
   <dl class="sum">
@@ -174,7 +174,7 @@
 </section>
 
 <!-- Account: balance, look, backup -->
-<section class="panel" id="account" role="tabpanel" aria-labelledby="tab-account" hidden>
+<section class="panel" id="panel-account" role="tabpanel" aria-labelledby="tab-account" hidden>
  <div class="stackcol">
   <section class="card" aria-labelledby="h-set">
    <h2 id="h-set">Starting balance</h2>
@@ -219,6 +219,6 @@
 </section>
 
 </main>
-<script src="app.js?v=4"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>
