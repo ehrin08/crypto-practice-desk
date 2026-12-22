@@ -79,6 +79,7 @@ h3{font-size:17px;font-weight:600;margin:26px 0 2px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 [hidden]{display:none!important}
 .up{color:var(--up)}.dn{color:var(--dn)}
+.mut{color:var(--mut)}.small{font-size:13px}
 dl,dd{margin:0}
 a{color:var(--acc-ink);text-underline-offset:3px}
 
@@ -214,7 +215,7 @@ svg.sp.up polyline{stroke:var(--up)}svg.sp.dn polyline{stroke:var(--dn)}
 .dot.live{background:var(--up)}.dot.bad{background:var(--dn)}
 
 /* ---------- summaries and journal ---------- */
-.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:14px;margin:14px 0 8px}
+.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));gap:14px;margin:14px 0 8px}
 .sum div{border-top:2px solid var(--ink);padding-top:6px}
 [data-theme=ios] .sum div{border:0;background:var(--field);border-radius:var(--r-sm);padding:10px 12px}
 .sum dt{font-size:13px;color:var(--mut)}
@@ -279,8 +280,8 @@ svg.bt circle{stroke:var(--card);stroke-width:2}
  .stack thead{display:none}
  .stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--sep)}
  .stack tbody tr:last-child{border-bottom:0}
- .stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em;text-align:start}
- .stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--mut);font-size:13px}
+ .stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:112px;text-align:start}
+ .stack td::before{content:attr(data-l);float:inline-start;width:104px;margin-inline-start:-112px;color:var(--mut);font-size:13px;line-height:1.7}
  .stack td:empty{display:none}
  .stack .acts{justify-content:flex-start;flex-wrap:wrap}
  .inline .unit{flex-basis:96px}
