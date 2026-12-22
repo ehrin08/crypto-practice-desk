@@ -172,7 +172,7 @@ async function fetchPrices(manual){
   try{
    const r=await fetch(url,{signal:ctl.signal,headers:{accept:'application/json'}});
    if(r.status===429){
-    backoff=Math.min(backoff?backoff*2:120000,900000);
+    backoff=Math.min(backoff?backoff*2:(pricesAt?120000:30000),900000);
     const ra=num(r.headers.get('retry-after'));
     nextAllowed=Date.now()+Math.max(backoff,ra>0?ra*1000:0);
     setP('bad','CoinGecko is busy right now. '+(pricesAt?'Showing prices from '+hm(pricesAt)+'. ':'')+'Trying again at '+hm(nextAllowed)+'.');
