@@ -13,9 +13,10 @@ const REFRESH=120000,   // normal refresh: every 2 minutes
       MINGAP=30000,     // never ask CoinGecko more than once per 30 s, even on button presses
       ID_RE=/^[a-z0-9][a-z0-9-]{0,80}$/;
 const S={profile:clone(DEF),trades:[],prices:{}};
-let editWL=false,tab='panel-markets';const openNotes=new Set();
+let editWL=false,tab='panel-markets',lastTotal=null,newTrade=null,newCoin=null;const flash={};const openNotes=new Set();
 let ready=false,pricesAt=0,nextAllowed=0,backoff=0,timer=null,inflight=null,wantIds='',botBusy=false,botLast='',btData=null,pendingBrm=null;const btCache={};
 
+function replay(el,c){if(!el)return;el.classList.remove(c);void el.offsetWidth;el.classList.add(c)}
 function clone(o){return JSON.parse(JSON.stringify(o))}
 function num(v){const n=typeof v==='string'?parseFloat(v):v;return typeof n==='number'&&isFinite(n)?n:null}
 function php(n){if(n==null||!isFinite(n))return '—';const a=Math.abs(n),d=a>=1||a===0?2:a>=0.01?4:8;return new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP',minimumFractionDigits:d,maximumFractionDigits:d}).format(n)}
@@ -53,7 +54,7 @@ function spark(arr,up){
 /* ---------- render ---------- */
 function render(){
  const L=ledger(),start=num(S.profile.startBalance)??0;
- $('r-total').textContent=php(L.total);
+ $('r-total').textContent=php(L.total);if(lastTotal!=null&&Math.abs(L.total-lastTotal)>0.004)replay($('r-total'),L.total>lastTotal?'fl-up':'fl-dn');lastTotal=L.total;
  $('r-cash').textContent=php(L.cash);
  const pl=L.total-start;$('r-pl').textContent=sgn(pl);$('r-pl').className=cls(pl);
  $('r-win').textContent=L.sells?Math.round(L.wins/L.sells*100)+'%':'—';
@@ -61,12 +62,13 @@ function render(){
 
  const wl=S.profile.watchlist||[];
  const sel=$('t-coin').value,loading=!pricesAt;
- $('watch').innerHTML=wl.length?wl.map(id=>{const m=meta(id),p=S.prices[id],pr=priceOf(id),ch=p?.ch;const sp=p?.spark;return `<tr class="${id===sel?'sel':''}">
+ $('watch').innerHTML=wl.length?wl.map(id=>{const m=meta(id),p=S.prices[id],pr=priceOf(id),ch=p?.ch;const sp=p?.spark;const f=flash[id],nw=newCoin===id;return `<tr class="${id===sel?'sel':''}${nw?' new':''}">
   <td class="coin"><b>${esc(m.name)}</b><span>${esc(m.sym)}</span></td>
-  <td class="n">${pr.v?esc(php(pr.v))+(pr.live?'':'<span class="typed">typed</span>'):loading?'<span class="sk" aria-label="Loading"></span>':'<span class="mut">—</span>'}</td>
+  <td class="n${f?' fl-'+f:''}">${pr.v?esc(php(pr.v))+(pr.live?'':'<span class="typed">typed</span>'):loading?'<span class="sk" aria-label="Loading"></span>':'<span class="mut">—</span>'}</td>
   <td class="n ${ch==null?'':ch>=0?'up':'dn'}">${ch==null&&loading?'<span class="sk s"></span>':esc(pct(ch))}</td>
   <td class="hide-sm">${spark(sp,Array.isArray(sp)&&sp.length?sp[sp.length-1]>=sp[0]:true)}</td>
   <td class="n"><div class="acts">${editWL?`<button class="btn sm danger" type="button" data-rm="${esc(id)}" aria-label="Remove ${esc(m.name)}">Remove</button>`:`<button class="btn quiet sm" type="button" data-trade="${esc(id)}" aria-label="Trade ${esc(m.name)}">Trade</button>`}</div></td></tr>`}).join(''):'<tr><td colspan="5" class="empty">Your watchlist is empty. Add a coin below, like Bitcoin.</td></tr>';
+ for(const k in flash)delete flash[k];newCoin=null;
  $('w-edit').textContent=editWL?'Done':'Edit';$('w-edit').setAttribute('aria-pressed',editWL);$('w-edit').hidden=!wl.length&&!editWL;
 
  $('w-list').innerHTML=POP.filter(x=>!wl.includes(x[0])).map(x=>`<option value="${x[0]}">${esc(x[1])} (${x[2]})</option>`).join('');
@@ -94,13 +96,14 @@ function render(){
  const open=document.activeElement?.id;
  if(open&&open.startsWith('o-'))return;
  const keep={};document.querySelectorAll('#journal textarea').forEach(t=>{if(t.dataset.dirty)keep[t.id]=t.value});
- $('journal').innerHTML=T.map(t=>{const m=meta(t.coin),r=L.real[t.id],o=(t.outcome||'').trim();return `<article class="entry">
+ $('journal').innerHTML=T.map(t=>{const m=meta(t.coin),r=L.real[t.id],o=(t.outcome||'').trim();return `<article class="entry${t.id===newTrade?' new':''}">
   <div class="hd"><span class="tag ${t.side==='buy'?'buy':'sell'}">${t.side==='buy'?'Buy':'Sell'}</span>${t.bot?'<span class="tag bot">Bot</span>':''}<b>${esc(m.name)}</b><span>${esc(fq(t.qty))} at ${esc(php(t.price))}</span><span class="mut">${esc(php(t.total))}</span>${r!=null?`<span class="${cls(r)}">${esc(sgn(r))}</span>`:''}<span class="mut small">${esc(new Date(t.at).toLocaleString('en-PH',{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}))}${t.src==='manual'?' · typed price':''}</span></div>
   ${t.why?`<p class="why"><span>Why:</span> ${esc(t.why)}</p>`:''}
   <details class="note" data-note="${esc(t.id)}"${openNotes.has(t.id)?' open':''}><summary>${o?'Your note: <span class="prev">'+esc(o.length>70?o.slice(0,70)+'…':o)+'</span>':'Add what happened'}</summary>
   <div class="body"><label class="f" for="o-${esc(t.id)}" style="margin:0">What happened, and what you learned</label>
   <textarea id="o-${esc(t.id)}" data-out="${esc(t.id)}" rows="3">${esc(t.outcome||'')}</textarea>
   <div class="row"><button class="btn sm" type="button" data-save="${esc(t.id)}">Save note</button><button class="btn quiet sm" type="button" data-del="${esc(t.id)}">Delete trade</button><span class="saved" id="n-${esc(t.id)}" role="status"></span></div></div></details></article>`}).join('');
+ newTrade=null;
  for(const [k,v] of Object.entries(keep)){const e=$(k);if(e){e.value=v;e.dataset.dirty=1}}
  labelCells();
 }
@@ -124,7 +127,7 @@ function ticket(L=ledger()){
 }
 
 function note(t){$('save-note').textContent=t;$('save-note').hidden=!t}
-function tmsg(t,bad){$('t-msg').textContent=t;$('t-msg').className='msg'+(bad?' bad':' ok')}
+function tmsg(t,bad){$('t-msg').textContent=t;$('t-msg').className='msg'+(bad?' bad':' ok');replay($('t-msg'),'pop')}
 
 /* ---------- storage (this browser only) ---------- */
 function validTrade(x){return x&&typeof x==='object'&&typeof x.id==='string'&&x.id.length<=64&&typeof x.coin==='string'&&ID_RE.test(x.coin)&&(x.side==='buy'||x.side==='sell')&&num(x.qty)>0&&num(x.price)>0&&num(x.total)>0&&num(x.at)>0}
@@ -184,6 +187,7 @@ async function fetchPrices(manual){
    const rows=await r.json();
    if(!Array.isArray(rows))throw new Error('bad answer');
    for(const x of rows){if(typeof x?.id!=='string')continue;const price=num(x.current_price);if(price==null)continue;
+    const old=S.prices[x.id]?.price;if(old>0&&price!==old)flash[x.id]=price>old?'up':'dn';
     S.prices[x.id]={price,name:typeof x.name==='string'?x.name:x.id,sym:typeof x.symbol==='string'?x.symbol:'',ch:num(x.price_change_percentage_24h_in_currency??x.price_change_percentage_24h),spark:Array.isArray(x.sparkline_in_7d?.price)?x.sparkline_in_7d.price.filter(v=>typeof v==='number'):null}}
    backoff=0;pricesAt=Date.now();nextAllowed=pricesAt+MINGAP;wantIds=ids.join(',');savePrices();
    const miss=ids.filter(id=>!rows.some(x=>x?.id===id));
@@ -199,7 +203,7 @@ async function fetchPrices(manual){
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedule();else clearTimeout(timer)});
 
 /* ---------- practice bot ---------- */
-function bmsg(t,bad){$('bot-msg').textContent=t;$('bot-msg').className='msg inl'+(bad?' bad':'')}
+function bmsg(t,bad){$('bot-msg').textContent=t;$('bot-msg').className='msg inl'+(bad?' bad':'');replay($('bot-msg'),'pop')}
 function btm(t,bad){$('bt-msg').textContent=t;$('bt-msg').className='msg'+(bad?' bad':'')}
 function pc(n){return (+n).toLocaleString('en-PH',{maximumFractionDigits:2})+'%'}
 function ruleText(r){return 'Buy '+php(r.amt)+' after a '+pc(r.drop)+' drop from its recent high. Sell at +'+pc(r.rise)+(r.stop>0?', or at a '+pc(r.stop)+' loss':'')+'.'}
@@ -294,17 +298,17 @@ async function runBT(){
   $('bt-w').textContent=R.sells?R.wins+' of '+R.sells:'\u2014';
   const hrs=Math.max(1,Math.round(+days*24/Math.max(1,s.p.length-1)));
   $('bt-note').textContent=(R.holding?'The bot was still holding at the end, so that part is valued at the last price. ':'')+'This uses '+s.p.length+' price points, about one every '+hrs+' hour'+(hrs===1?'':'s')+', so it misses quick moves between them. How a rule did in the past doesn\u2019t tell you how it will do next.';
-  $('bt-out').hidden=false;btm('');drawBT();
+  $('bt-out').hidden=false;btm('');drawBT(true);
  }catch(e){btm(e?.code==='busy'?'CoinGecko is busy right now. Wait a minute, then try again.':e?.code==='nocoin'?'CoinGecko has no past prices for '+m.name+'. Check the coin id.':"Couldn't reach CoinGecko for past prices. Try again in a moment.",1)}
  finally{$('bt-go').disabled=false}
 }
-function drawBT(){
+function drawBT(fresh){
  const svg=$('bt-svg');if(!btData||!svg||$('bt-out').hidden)return;
  const W=Math.max(280,svg.clientWidth||600),H=220,pl=6,pr=6,pt=22,pb=22,{p,ts,tr}=btData;
  let lo=Infinity,hi=-Infinity;for(const v of p){if(v<lo)lo=v;if(v>hi)hi=v}const rg=hi-lo||1;
  const x=i=>pl+i/(p.length-1)*(W-pl-pr),y=v=>pt+(1-(v-lo)/rg)*(H-pt-pb),d=v=>v?new Date(v).toLocaleDateString('en-PH',{month:'short',day:'numeric'}):'';
  svg.setAttribute('viewBox','0 0 '+W+' '+H);
- svg.innerHTML=`<polyline points="${p.map((v,i)=>x(i).toFixed(1)+','+y(v).toFixed(1)).join(' ')}"/>`+tr.map(t=>`<circle cx="${x(t.i).toFixed(1)}" cy="${y(t.p).toFixed(1)}" r="5" class="${t.side==='buy'?'mb':'ms'}"/>`).join('')+`<text x="${pl}" y="13">High ${esc(php(hi))}</text><text x="${W-pr}" y="13" text-anchor="end">Low ${esc(php(lo))}</text><text x="${pl}" y="${H-5}">${esc(d(ts[0]))}</text><text x="${W-pr}" y="${H-5}" text-anchor="end">${esc(d(ts[ts.length-1]))}</text>`;
+ if(fresh===true){svg.classList.add('draw');clearTimeout(svg._t);svg._t=setTimeout(()=>svg.classList.remove('draw'),1100)}svg.innerHTML=`<polyline pathLength="1" points="${p.map((v,i)=>x(i).toFixed(1)+','+y(v).toFixed(1)).join(' ')}"/>`+tr.map(t=>`<circle cx="${x(t.i).toFixed(1)}" cy="${y(t.p).toFixed(1)}" r="5" class="${t.side==='buy'?'mb':'ms'}"/>`).join('')+`<text x="${pl}" y="13">High ${esc(php(hi))}</text><text x="${W-pr}" y="13" text-anchor="end">Low ${esc(php(lo))}</text><text x="${pl}" y="${H-5}">${esc(d(ts[0]))}</text><text x="${W-pr}" y="${H-5}" text-anchor="end">${esc(d(ts[ts.length-1]))}</text>`;
 }
 if(typeof ResizeObserver==='function')new ResizeObserver(()=>drawBT()).observe($('bt-svg'));
 
@@ -338,7 +342,7 @@ function addCoin(raw,msgEl){
  if(!id){msgEl.textContent='Type a coin name, like Bitcoin, or a CoinGecko id, like pepe.';msgEl.className='msg bad';return false}
  if(!ID_RE.test(id)){msgEl.textContent='Use the coin id from CoinGecko, in small letters with dashes, like shiba-inu or pepe.';msgEl.className='msg bad';return false}
  if(S.profile.watchlist.includes(id)){msgEl.textContent='That coin is already on your list.';return false}
- S.profile.watchlist=[...S.profile.watchlist,id];msgEl.textContent='Added '+meta(id).name+'. Its price shows on the next update.';save();render();schedule();return true;
+ newCoin=id;S.profile.watchlist=[...S.profile.watchlist,id];msgEl.textContent='Added '+meta(id).name+'. Its price shows on the next update.';save();render();schedule();return true;
 }
 function place(){
  if(!ready)return tmsg('Still loading your saved account.',1);
@@ -351,7 +355,7 @@ function place(){
  if(sell&&qty>h*(1+1e-9)+1e-12)return tmsg('You only hold '+fq(h)+'.',1);
  const m=meta(id),q=sell?Math.min(qty,h):qty;
  const t={id:newId(),coin:id,name:m.name,side:sell?'sell':'buy',qty:q,price:pr.v,total:q*pr.v,at:Date.now(),why:$('t-why').value.trim().slice(0,2000),outcome:'',src:pr.live?'live':'manual'};
- S.trades=S.trades.concat(t);
+ S.trades=S.trades.concat(t);newTrade=t.id;
  const ok=save();render();
  $('t-amt').value='';$('t-why').value='';
  tmsg((sell?'Sold ':'Bought ')+fq(t.qty)+' '+(m.sym||m.name)+' for '+php(t.total)+'. It is in your journal.'+(ok?'':' Saving failed, so back it up.'));
@@ -428,6 +432,7 @@ const TABS=['panel-markets','panel-bot','panel-journal','panel-account'],HASH={'
 function showTab(id,user){
  if(!TABS.includes(id))id='panel-markets';tab=id;
  for(const t of TABS){const on=t===id,b=document.querySelector(`[aria-controls="${t}"]`);$(t).hidden=!on;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1}
+ if(user)replay($(id),'enter');
  if(user){const h=HASH[id];history.replaceState(null,'',h?'#'+h:location.pathname+location.search);
   const nav=document.querySelector('.tabs'),sticky=getComputedStyle(nav).position==='sticky',top=document.querySelector('main').getBoundingClientRect().top+scrollY-(sticky?nav.offsetHeight:0);
   if(scrollY>top)scrollTo({top})}

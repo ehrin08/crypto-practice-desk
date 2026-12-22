@@ -296,3 +296,76 @@ svg.bt circle{stroke:var(--card);stroke-width:2}
 .msg:empty{min-height:0;margin:0}
 @media(max-width:700px){main{padding-top:14px}}
 #b-table{margin-top:14px}
+
+/* ---------- motion ----------
+   Motion only shows a change of state: a new tab, a price that moved, a trade that
+   just landed, a note opening. Product timing 150 to 250 ms, ease-out. The chart
+   line drawing in is the one longer moment. All of it is off with reduced motion. */
+:root{--ease:cubic-bezier(.2,.8,.2,1);--t:.2s}
+[data-theme=ios]{--ease:cubic-bezier(.32,.72,0,1);--t:.24s}
+
+/* tab panels rise in */
+.panel.enter{animation:enter var(--t) var(--ease)}
+@keyframes enter{from{opacity:0;transform:translateY(6px)}}
+
+/* price moved: the cell tints green or red, then settles */
+td.fl-up,td.fl-dn{animation:flash 1.2s ease-out}
+td.fl-up{--fl:var(--up)}td.fl-dn{--fl:var(--dn)}
+@keyframes flash{0%{background:color-mix(in srgb,var(--fl) 22%,transparent);color:var(--fl)}100%{background:transparent}}
+.stats dd.fl-up,.stats dd.fl-dn{animation:tick .9s ease-out}
+.stats dd.fl-up{--fl:var(--up)}.stats dd.fl-dn{--fl:var(--dn)}
+@keyframes tick{0%{color:var(--fl)}100%{color:inherit}}
+
+/* something new just arrived */
+.wl tr.new td{animation:arrive .25s var(--ease) both}
+.entry.new{animation:arrive .25s var(--ease) both,glow 1.6s ease-out}
+@keyframes arrive{from{opacity:0;transform:translateY(-4px)}}
+@keyframes glow{0%,30%{background:var(--acc-tint)}100%{background:transparent}}
+.entry{margin-inline:-8px;padding-inline:8px;border-radius:var(--r-sm)}
+
+/* status messages fade up */
+.msg.pop{animation:pop .2s var(--ease)}
+@keyframes pop{from{opacity:0;transform:translateY(3px)}}
+
+/* journal note opens */
+details.note[open] .body{animation:enter .2s var(--ease)}
+
+/* live price dot breathes slowly so you can tell the feed is on */
+.dot.live{position:relative}
+.dot.live::after{content:"";position:absolute;inset:0;border-radius:50%;background:var(--up);animation:ping 2.4s ease-out infinite}
+@keyframes ping{0%{transform:scale(1);opacity:.5}70%,100%{transform:scale(2.6);opacity:0}}
+
+/* segmented control: the selected pill slides between options */
+@supports selector(:has(a)){
+ .seg{position:relative;isolation:isolate}
+ .seg::before{content:"";position:absolute;z-index:-1;top:0;bottom:0;left:0;width:50%;background:var(--seg-on);box-shadow:var(--seg-shadow);transition:transform var(--t) var(--ease)}
+ [data-theme=ios] .seg::before{top:2px;bottom:2px;left:2px;width:calc(50% - 2px);border-radius:7px}
+ .seg:has(label:nth-child(2) input:checked)::before{transform:translateX(100%)}
+ [data-theme=ios] .seg:has(label:nth-child(2) input:checked)::before{transform:translateX(calc(100% - 0px))}
+ .seg input:checked+span{background:transparent;box-shadow:none}
+}
+
+/* tab icons lift when picked on the phone tab bar */
+@media(max-width:700px){
+ .tabs .ic{transition:transform var(--t) var(--ease)}
+ .tabs button[aria-selected=true] .ic{transform:translateY(-1px) scale(1.08)}
+ .tabs button:active .ic{transform:scale(.92)}
+}
+/* buttons and switch give a small press */
+.btn:active:not(:disabled){transform:scale(.97)}
+.switch:active .knob{width:31px}
+.switch[aria-checked=true]:active .knob{transform:translateX(16px)}
+.knob{transition:transform .22s var(--ease),width .15s ease-out}
+
+/* backtest line draws in, then the trade dots appear */
+svg.bt.draw polyline{stroke-dasharray:1;stroke-dashoffset:1;animation:draw .7s var(--ease) forwards}
+svg.bt.draw circle{opacity:0;animation:fadein .2s ease-out .6s forwards}
+@keyframes draw{to{stroke-dashoffset:0}}
+@keyframes fadein{to{opacity:1}}
+
+/* loading skeleton keeps its shimmer; holdings and journal counts ease */
+.count{transition:transform .2s var(--ease)}
+
+@media(prefers-reduced-motion:reduce){
+ *,*::before,*::after{animation:none!important;transition:none!important}
+}
