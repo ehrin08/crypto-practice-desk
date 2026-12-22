@@ -295,3 +295,4 @@ svg.bt circle{stroke:var(--card);stroke-width:2}
 [data-theme=ios] .wl tr.sel .btn.quiet{background:var(--card)}
 .msg:empty{min-height:0;margin:0}
 @media(max-width:700px){main{padding-top:14px}}
+#b-table{margin-top:14px}
