@@ -313,7 +313,7 @@ function botClick(b){
  if(b.dataset.brm){const id=b.dataset.brm,B=S.profile.bot;if(pendingBrm!==id){pendingBrm=id;b.textContent='Tap again to remove';setTimeout(()=>{if(pendingBrm===id){pendingBrm=null;render()}},4000);return true}
   pendingBrm=null;const had=B.rules.find(r=>r.id===id)?.qty>0;B.rules=B.rules.filter(r=>r.id!==id);save();render();bmsg(had?'Rule removed. Coins it bought stay in your holdings.':'Rule removed.');schedule();return true}
  switch(b.id){
-  case 'b-power':{const B=S.profile.bot||{on:false,rules:[]},rs=B.rules||[],on=!B.on;if(on&&!rs.length){bmsg('Add a rule first, then turn the bot on.',1);return true}
+  case 'b-power':{const B=S.profile.bot||{on:false,rules:[]},rs=B.rules||[],on=!B.on;if(on&&!rs.length){bmsg('Add a rule first, then switch the bot on.',1);return true}
    S.profile.bot={...B,on,rules:rs.map(r=>on&&!(r.qty>0)?{...r,hi:null,short:false}:r)};save();render();bmsg(on?'Bot on. It trades on the next price update.':'Bot off. Coins it bought stay in your holdings.');if(on)botTick();return true}
   case 'b-add':{const coin=$('b-coin').value,amt=num($('b-amt').value),drop=num($('b-drop').value),rise=num($('b-rise').value),stop=num($('b-stop').value)??0;
    if(!coin){bmsg('Add a coin to your watchlist first.',1);return true}
@@ -322,7 +322,7 @@ function botClick(b){
    if(!(rise>0)){bmsg('Enter how much it should be up before the bot sells.',1);return true}
    if(stop<0||stop>=100){bmsg('Leave stop-loss blank, or enter a number under 100.',1);return true}
    const B=S.profile.bot||{on:false,rules:[]};S.profile.bot={...B,rules:[...(B.rules||[]),{id:newId(),coin,amt,drop,rise,stop,off:false,hi:null,qty:0,entry:null,short:false}]};save();render();
-   bmsg(S.profile.bot.on?'Rule added. The bot is using it now.':'Rule added. Turn the bot on when you are ready.');schedule();return true}
+   bmsg(S.profile.bot.on?'Rule added. The bot is using it now.':'Rule added. Switch the bot on when you are ready.');schedule();return true}
   case 'bt-go':runBT();return true;
  }
  return false;
