@@ -14,7 +14,7 @@ const REFRESH=120000,   // normal refresh: every 2 minutes
       ID_RE=/^[a-z0-9][a-z0-9-]{0,80}$/;
 const S={profile:clone(DEF),trades:[],prices:{}};
 let editWL=false,tab='panel-markets',lastTotal=null,newTrade=null,newCoin=null;const flash={};const openNotes=new Set();
-let ready=false,pricesAt=0,nextAllowed=0,backoff=0,timer=null,inflight=null,wantIds='',botBusy=false,botLast='',btData=null,pendingBrm=null;const btCache={};
+let ready=false,saveOk=true,pricesAt=0,nextAllowed=0,backoff=0,timer=null,inflight=null,wantIds='',botBusy=false,botLast='',btData=null,pendingBrm=null;const btCache={};
 
 function replay(el,c){if(!el)return;el.classList.remove(c);void el.offsetWidth;el.classList.add(c)}
 function clone(o){return JSON.parse(JSON.stringify(o))}
@@ -30,16 +30,19 @@ function priceOf(id){const p=S.prices[id]?.price;if(p>0)return{v:p,live:true};co
 function newId(){return Date.now().toString(36)+Math.random().toString(36).slice(2,8)}
 
 /* ---------- ledger ---------- */
-function ledger(){
- const t=[...S.trades].sort((a,b)=>a.at-b.at);
- let cash=num(S.profile.startBalance)??0,wins=0,sells=0,realized=0;const pos={},real={};
+// Coins sold without a matching buy (say, the buy was deleted) earn nothing: no cash, no profit. `over` counts them per coin.
+function ledger(trades=S.trades){
+ const t=[...trades].sort((a,b)=>a.at-b.at);
+ let cash=num(S.profile.startBalance)??0,wins=0,sells=0,realized=0;const pos={},real={},over={};
  for(const x of t){const p=pos[x.coin]||(pos[x.coin]={qty:0,cost:0});
   if(x.side==='buy'){cash-=x.total;p.qty+=x.qty;p.cost+=x.total}
-  else{const avg=p.qty>0?p.cost/p.qty:0,q=Math.min(x.qty,p.qty),r=x.total-avg*x.qty;cash+=x.total;p.cost-=avg*q;p.qty-=q;if(p.qty<1e-12){p.qty=0;p.cost=0}real[x.id]=r;realized+=r;sells++;if(r>0.004)wins++}}
+  else{const avg=p.qty>0?p.cost/p.qty:0,q=Math.min(x.qty,p.qty),extra=x.qty-q,got=extra>x.qty*1e-9?x.total*q/x.qty:x.total,r=got-avg*q;if(got!==x.total)over[x.coin]=(over[x.coin]||0)+extra;cash+=got;p.cost-=avg*q;p.qty-=q;if(p.qty<1e-12){p.qty=0;p.cost=0}if(!(q>0))continue;real[x.id]=r;realized+=r;sells++;if(r>0.004)wins++}}
  let mkt=0,open=0,missing=false;
  for(const [id,p] of Object.entries(pos)){if(p.qty<=0)continue;const pr=priceOf(id).v;if(pr==null){missing=true;mkt+=p.cost;continue}mkt+=p.qty*pr;open+=p.qty*pr-p.cost}
- return{cash,pos,real,wins,sells,realized,mkt,open,missing,total:cash+mkt};
+ return{cash,pos,real,over,wins,sells,realized,mkt,open,missing,total:cash+mkt};
 }
+// True when deleting this trade would leave a later sell with no coins behind it.
+function neededBySell(t){return t.side==='buy'&&(ledger(S.trades.filter(x=>x.id!==t.id)).over[t.coin]||0)>(ledger().over[t.coin]||0)+t.qty*1e-9}
 function held(){return Object.entries(ledger().pos).filter(([,p])=>p.qty>0).map(([id])=>id)}
 
 function spark(arr,up){
@@ -147,16 +150,19 @@ function cleanProfile(p){
  if(p.bot&&typeof p.bot==='object'){o.bot.on=p.bot.on===true;if(Array.isArray(p.bot.rules))o.bot.rules=p.bot.rules.map(cleanRule).filter(Boolean).slice(0,50)}
  return o;
 }
-function load(){try{const d=JSON.parse(localStorage.getItem(LS)||'null');if(d){S.profile=cleanProfile(d.profile);S.trades=Array.isArray(d.trades)?d.trades.filter(validTrade).map(cleanTrade):[]}}catch(e){}
+function loadAccount(){try{const d=JSON.parse(localStorage.getItem(LS)||'null');if(d){S.profile=cleanProfile(d.profile);S.trades=Array.isArray(d.trades)?d.trades.filter(validTrade).map(cleanTrade):[]}}catch(e){}}
+function load(){loadAccount();
  try{const c=JSON.parse(localStorage.getItem(LP)||'null');if(c&&c.prices&&typeof c.prices==='object'){S.prices=c.prices;pricesAt=num(c.at)||0}}catch(e){}}
-function save(){try{localStorage.setItem(LS,JSON.stringify({profile:S.profile,trades:S.trades}));return true}catch(e){note('Saving failed in this browser, so changes may be lost when you leave. Save a backup file to be safe.');return false}}
+function save(){try{localStorage.setItem(LS,JSON.stringify({profile:S.profile,trades:S.trades}));saveOk=true;return true}catch(e){saveOk=false;note('Saving failed in this browser, so changes may be lost when you leave. Save a backup file to be safe.');return false}}
 function savePrices(){try{localStorage.setItem(LP,JSON.stringify({prices:S.prices,at:pricesAt}))}catch(e){}}
 
 /* ---------- prices from CoinGecko's free public API ---------- */
 function setP(state,text,fresh){$('p-dot').className='dot'+(state==='live'?' live':state==='bad'?' bad':'');$('p-text').textContent=text;if(fresh)replay($('p-dot'),'ping')}
 function wanted(){return [...new Set([...(S.profile.watchlist||[]),...held(),...(S.profile.bot?.rules||[]).map(r=>r.coin)])].sort()}
+// A hidden tab stops asking for prices, unless the bot has rules to watch.
+function botActive(){const B=S.profile.bot;return !!B?.on&&B.rules.some(r=>!r.off)}
 function schedule(){
- clearTimeout(timer);if(document.hidden)return;
+ clearTimeout(timer);if(document.hidden&&!botActive())return;
  const now=Date.now(),changed=wanted().join(',')!==wantIds;
  const due=changed?now:pricesAt+REFRESH;
  timer=setTimeout(()=>fetchPrices(false),Math.max(due,nextAllowed,now+1000)-now);
@@ -200,7 +206,7 @@ async function fetchPrices(manual){
  })();
  return inflight;
 }
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedule();else clearTimeout(timer)});
+document.addEventListener('visibilitychange',schedule);
 
 /* ---------- practice bot ---------- */
 function bmsg(t,bad){$('bot-msg').textContent=t;$('bot-msg').className='msg inl'+(bad?' bad':'');replay($('bot-msg'),'pop')}
@@ -227,6 +233,7 @@ function step(r,p,cash,heldQty){
  return null;
 }
 function botTick(){
+ if(saveOk)loadAccount(); // another open tab may have traded since
  const B=S.profile.bot;
  if(!ready||botBusy||!B?.on||!B.rules?.length||!pricesAt||Date.now()-pricesAt>300000)return;
  botBusy=true;
@@ -371,10 +378,12 @@ function exportJSON(){
  download(`crypto-practice-desk-backup-${stamp()}.json`,JSON.stringify({app:'crypto-practice-desk',version:1,exportedAt:new Date().toISOString(),profile:S.profile,trades:S.trades},null,2),'application/json');
  $('b-msg').textContent='Backup file saved to your downloads. It holds '+S.trades.length+' trade'+(S.trades.length===1?'':'s')+'.';
 }
-function csvCell(v){v=String(v??'');return /[",\n\r]/.test(v)||/^[=+\-@]/.test(v)?'"'+(/^[=+\-@]/.test(v)?"'":'')+v.replace(/"/g,'""')+'"':v}
+// Text starting with = + - @ gets a leading ' so a spreadsheet won't run it as a formula. Plain numbers, like losses, stay numbers.
+function csvCell(v){v=String(v??'');if(/^-?\d+(\.\d+)?$/.test(v))return v;return /[",\n\r]/.test(v)||/^[=+\-@]/.test(v)?'"'+(/^[=+\-@]/.test(v)?"'":'')+v.replace(/"/g,'""')+'"':v}
+function csvPrice(n){return n>=1?n.toFixed(2):n.toFixed(12).replace(/0+$/,'').replace(/\.$/,'')}
 function exportCSV(){
  const L=ledger(),rows=[['Date','Side','By','Coin','Amount','Price (PHP)','Total (PHP)','Profit or loss (PHP)','Why','What happened']];
- for(const t of [...S.trades].sort((a,b)=>a.at-b.at))rows.push([new Date(t.at).toLocaleString('en-PH'),t.side,t.bot?'Bot':'You',meta(t.coin).name,t.qty,t.price.toFixed(2),t.total.toFixed(2),L.real[t.id]!=null?L.real[t.id].toFixed(2):'',t.why||'',t.outcome||'']);
+ for(const t of [...S.trades].sort((a,b)=>a.at-b.at))rows.push([new Date(t.at).toLocaleString('en-PH'),t.side,t.bot?'Bot':'You',meta(t.coin).name,t.qty,csvPrice(t.price),t.total.toFixed(2),L.real[t.id]!=null?L.real[t.id].toFixed(2):'',t.why||'',t.outcome||'']);
  download(`crypto-practice-journal-${stamp()}.csv`,'\ufeff'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv');
  $('b-msg').textContent='Journal saved as a CSV file you can open in Excel or Google Sheets.';
 }
@@ -404,7 +413,7 @@ document.addEventListener('click',ev=>{
  if(b.dataset.rm){const nm=meta(b.dataset.rm).name;S.profile.watchlist=S.profile.watchlist.filter(x=>x!==b.dataset.rm);if(!S.profile.watchlist.length)editWL=false;save();render();schedule();$('w-msg').className='msg';$('w-msg').textContent='Removed '+nm+'.';return}
  if(b.dataset.q){$('t-unit').value='php';$('t-amt').value=b.dataset.q;ticket();return}
  if(b.dataset.save){const id=b.dataset.save,i=S.trades.findIndex(x=>x.id===id),ta=$('o-'+id);if(i<0||!ta)return;S.trades[i]={...S.trades[i],outcome:ta.value.slice(0,4000)};delete ta.dataset.dirty;save();render();const s=$('n-'+id);if(s)s.textContent='Saved';return}
- if(b.dataset.del){const id=b.dataset.del;if(pendingDel!==id){pendingDel=id;b.textContent='Tap again to delete';setTimeout(()=>{if(pendingDel===id){pendingDel=null;b.textContent='Delete trade'}},4000);return}pendingDel=null;S.trades=S.trades.filter(x=>x.id!==id);save();render();schedule();return}
+ if(b.dataset.del){const id=b.dataset.del,t=S.trades.find(x=>x.id===id);if(t&&neededBySell(t)){pendingDel=null;b.textContent='Delete trade';const s=$('n-'+id);if(s)s.textContent='You already sold coins from this buy. Delete the later sell first.';return}if(pendingDel!==id){pendingDel=id;b.textContent='Tap again to delete';setTimeout(()=>{if(pendingDel===id){pendingDel=null;b.textContent='Delete trade'}},4000);return}pendingDel=null;S.trades=S.trades.filter(x=>x.id!==id);save();render();schedule();return}
  switch(b.id){
   case 't-go':place();break;
   case 't-all':{const h=ledger().pos[$('t-coin').value]?.qty||0;$('t-unit').value='coin';$('t-amt').value=h?String(+h.toFixed(10)):'';ticket();break}
