@@ -118,7 +118,7 @@
     <button type="button" id="b-power" class="switch" role="switch" aria-checked="false"><span class="track" aria-hidden="true"><span class="knob"></span></span><span class="sw-l" id="b-power-l">Off</span></button>
    </div>
    <p class="pstat" id="b-state">The bot is off.</p>
-   <p class="lead">The bot follows your rules with pretend pesos. It checks each price update, about every 2 minutes, and only runs while this page is open. Its trades go in your journal marked Bot.</p>
+   <p class="lead">The bot follows your rules with pretend pesos. It checks each price update, about every 2 minutes, and keeps going when you switch tabs. It stops when you close this page or your device sleeps. Its trades go in your journal marked Bot.</p>
 
    <table class="stack" id="b-table" hidden><thead><tr><th>Coin</th><th>Rule</th><th>Now</th><th><span class="sr">Actions</span></th></tr></thead><tbody id="b-rules"></tbody></table>
    <p class="empty" id="b-empty">No rules yet. Make one below, then switch the bot on.</p>
@@ -219,6 +219,6 @@
 </section>
 
 </main>
-<script src="app.js?v=9"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>
