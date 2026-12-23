@@ -249,8 +249,8 @@ svg.bt circle{stroke:var(--card);stroke-width:2}
 .key.mb{background:var(--up)}.key.ms{background:var(--dn);margin-left:10px}
 
 .form3{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0 14px;align-items:end}
-.form3>:nth-child(-n+2){grid-column:span 3}.form3>:nth-child(n+3){grid-column:span 2}
-@media(max-width:700px){.form3{grid-template-columns:1fr 1fr}.form3>*{grid-column:span 1!important}.form3>:last-child{grid-column:span 2!important}}
+.form3>:nth-child(-n+2){grid-column:span 3}.form3>:nth-child(n+3){grid-column:span 2}.form3>.full{grid-column:1/-1;margin:8px 0 2px;max-width:68ch}
+@media(max-width:700px){.form3{grid-template-columns:1fr 1fr}.form3>*{grid-column:span 1!important}.form3>.full,.form3>:last-child{grid-column:1/-1!important}}
 .foot{font-size:14px;color:var(--mut);display:grid;gap:8px;max-width:72ch;padding:4px 4px 0}
 
 /* ---------- phones ---------- */

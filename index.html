@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -118,25 +118,36 @@
     <button type="button" id="b-power" class="switch" role="switch" aria-checked="false"><span class="track" aria-hidden="true"><span class="knob"></span></span><span class="sw-l" id="b-power-l">Off</span></button>
    </div>
    <p class="pstat" id="b-state">The bot is off.</p>
-   <p class="lead">The bot follows your rules with pretend pesos. It checks each price update, about every 2 minutes, and keeps going when you switch tabs. It stops when you close this page or your device sleeps. Its trades go in your journal marked Bot.</p>
+   <p class="lead" data-pc hidden>The bot runs on this PC and follows your rules with pretend pesos. It checks prices about every 2 minutes, even with this page closed. It stops when you close the bot window or the PC sleeps. Its trades go in your journal marked Bot.</p>
+   <p class="lead" data-web>The bot follows your rules with pretend pesos. It checks each price update, about every 2 minutes, and keeps going when you switch tabs. It stops when you close this page or your device sleeps. Its trades go in your journal marked Bot.</p>
 
    <table class="stack" id="b-table" hidden><thead><tr><th>Coin</th><th>Rule</th><th>Now</th><th><span class="sr">Actions</span></th></tr></thead><tbody id="b-rules"></tbody></table>
    <p class="empty" id="b-empty">No rules yet. Make one below, then switch the bot on.</p>
 
    <h3>New rule</h3>
-   <div class="form3">
+   <div class="form3" id="b-form">
+    <div><label class="f" for="b-type">Strategy</label><select id="b-type"><option value="dip">Buy the dip</option><option value="trend">Follow the trend</option><option value="schedule">Fixed schedule</option><option value="grid">Grid</option><option value="predict">Predict</option></select></div>
     <div><label class="f" for="b-coin">Coin</label><select id="b-coin"></select></div>
-    <div><label class="f" for="b-amt">Buy each time (₱)</label><input id="b-amt" type="number" inputmode="decimal" min="0" step="any" value="1000"></div>
-    <div><label class="f" for="b-drop">Buy after a drop from its recent high (%)</label><input id="b-drop" type="number" inputmode="decimal" min="0" step="any" value="5"></div>
-    <div><label class="f" for="b-rise">Sell when up from the buy price (%)</label><input id="b-rise" type="number" inputmode="decimal" min="0" step="any" value="8"></div>
-    <div><label class="f" for="b-stop">Stop-loss when down (%) <span class="opt">Optional</span></label><input id="b-stop" type="number" inputmode="decimal" min="0" step="any" value="10"></div>
+    <p class="sub full" id="b-about"></p>
+    <div data-for="dip trend schedule predict"><label class="f" for="b-amt">Buy each time (₱)</label><input id="b-amt" type="number" inputmode="decimal" min="0" step="any" value="1000"></div>
+    <div data-for="dip"><label class="f" for="b-drop">Buy after a drop from its recent high (%)</label><input id="b-drop" type="number" inputmode="decimal" min="0" step="any" value="5"></div>
+    <div data-for="dip"><label class="f" for="b-rise">Sell when up from the buy price (%)</label><input id="b-rise" type="number" inputmode="decimal" min="0" step="any" value="8"></div>
+    <div data-for="trend" hidden><label class="f" for="b-fast">Short average (hours)</label><input id="b-fast" type="number" inputmode="numeric" min="2" max="500" step="1" value="24"></div>
+    <div data-for="trend" hidden><label class="f" for="b-slow">Long average (hours)</label><input id="b-slow" type="number" inputmode="numeric" min="3" max="500" step="1" value="120"></div>
+    <div data-for="schedule" hidden><label class="f" for="b-every">How often</label><select id="b-every"><option value="day">Every day</option><option value="week">Every week</option></select></div>
+    <div data-for="grid" hidden><label class="f" for="b-lo">Bottom of the range (₱)</label><input id="b-lo" type="number" inputmode="decimal" min="0" step="any"></div>
+    <div data-for="grid" hidden><label class="f" for="b-top">Top of the range (₱)</label><input id="b-top" type="number" inputmode="decimal" min="0" step="any"></div>
+    <div data-for="grid" hidden><label class="f" for="b-steps">Steps</label><input id="b-steps" type="number" inputmode="numeric" min="2" max="30" step="1" value="6"></div>
+    <div data-for="schedule grid" hidden><label class="f" for="b-limit">Most to spend in total (₱)</label><input id="b-limit" type="number" inputmode="decimal" min="0" step="any" value="10000"></div>
+    <div data-for="predict" hidden><label class="f" for="b-conf">Buy when the chance of a rise is at least (%)</label><input id="b-conf" type="number" inputmode="decimal" min="50" max="99" step="any" value="60"></div>
+    <div data-for="dip trend grid predict"><label class="f" for="b-stop"><span id="b-stop-l">Stop-loss when down (%)</span> <span class="opt">Optional</span></label><input id="b-stop" type="number" inputmode="decimal" min="0" step="any" value="10"></div>
    </div>
    <div class="row gap"><button type="button" class="btn" id="b-add">Add rule</button><span class="msg inl" id="bot-msg" role="status"></span></div>
   </section>
 
   <section class="card" aria-labelledby="h-bt">
    <h2 id="h-bt">Backtest a rule</h2>
-   <p class="lead">See how a rule would have done on past prices, next to buying at the start and holding.</p>
+   <p class="lead">See how a rule would have done on past prices after trading costs, next to buying at the start and holding.</p>
    <div class="row gap end">
     <div class="grow2"><label class="f" for="bt-rule">Rule</label><select id="bt-rule"></select></div>
     <div class="grow1"><label class="f" for="bt-days">Period</label><select id="bt-days"><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></div>
@@ -148,11 +159,22 @@
     <dl class="sum">
      <div><dt>Bot profit or loss</dt><dd id="bt-bot">—</dd></div>
      <div><dt>Buy and hold</dt><dd id="bt-hold">—</dd></div>
+     <div><dt>Fees and slip</dt><dd id="bt-cost">—</dd></div>
+     <div><dt>Worst drop</dt><dd id="bt-drop">—</dd></div>
      <div><dt>Bot trades</dt><dd id="bt-n">—</dd></div>
      <div><dt>Sells that made money</dt><dd id="bt-w">—</dd></div>
     </dl>
     <svg class="bt" id="bt-svg" role="img" aria-label="Past price line with the bot's buys and sells"></svg>
     <p class="sub legend"><span class="key mb"></span>Bot buy <span class="key ms"></span>Bot sell</p>
+    <div id="bt-card" hidden>
+     <h3>Were the predictions any good?</h3>
+     <p id="bt-verdict"></p>
+     <dl class="sum">
+      <div><dt>Predictions right</dt><dd id="bt-acc">—</dd></div>
+      <div><dt>Simple guessing right</dt><dd id="bt-guess">—</dd></div>
+     </dl>
+     <p class="sub" id="bt-how"></p>
+    </div>
     <p class="sub" id="bt-note"></p>
    </div>
   </section>
@@ -167,6 +189,7 @@
    <div><dt>Trades</dt><dd id="j-n">0</dd></div>
    <div><dt>Profit from sells</dt><dd id="j-real">—</dd></div>
    <div><dt>Open profit or loss</dt><dd id="j-open">—</dd></div>
+   <div><dt>Fees paid</dt><dd id="j-fees">—</dd></div>
   </dl>
   <div id="journal"></div>
   <p class="empty" id="j-empty">Your trades show up here. Write why you traded, then come back and note what happened.</p>
@@ -185,6 +208,17 @@
    <p class="msg" id="s-msg" role="status"></p>
   </section>
 
+  <section class="card" aria-labelledby="h-fees">
+   <h2 id="h-fees">Trading costs</h2>
+   <p class="lead">Real exchanges charge a fee, and trades often fill at a slightly worse price. Both are taken from every new practice trade and backtest. These starting numbers are guesses, so set them to match an exchange you're considering.</p>
+   <div class="row gap end">
+    <div class="grow1"><label class="f" for="f-fee">Fee per trade (%)</label><input id="f-fee" type="number" inputmode="decimal" min="0" max="10" step="any"></div>
+    <div class="grow1"><label class="f" for="f-slip">Price slip per trade (%)</label><input id="f-slip" type="number" inputmode="decimal" min="0" max="10" step="any"></div>
+    <button type="button" class="btn" id="f-save">Save costs</button>
+   </div>
+   <p class="msg" id="f-msg" role="status"></p>
+  </section>
+
   <section class="card" aria-labelledby="h-look">
    <h2 id="h-look">Look</h2>
    <div class="seg narrow" role="radiogroup" aria-labelledby="h-look">
@@ -196,7 +230,8 @@
 
   <section class="card" aria-labelledby="h-bk">
    <h2 id="h-bk">Backup</h2>
-   <p class="lead">Your account is saved in this browser only. Save a backup file to keep it safe, or to move it to another phone or computer.</p>
+   <p class="lead" data-pc hidden>Your account is saved on this PC, in the data folder next to the bot. To bring over your account from the website, save a backup file there and load it here.</p>
+   <p class="lead" data-web>Your account is saved in this browser only. Save a backup file to keep it safe, or to move it to another phone or computer.</p>
    <div class="row gap">
     <button type="button" class="btn" id="b-export">Save backup file</button>
     <label class="btn quiet filebtn"><input type="file" id="b-file" accept=".json,application/json">Load backup file</label>
@@ -212,13 +247,14 @@
   </section>
 
   <footer class="foot">
-   <p>Prices come from CoinGecko's free public feed, in Philippine pesos. It limits how often it can be asked, so prices refresh about every 2 minutes while this page is open, and the page waits and tries again when CoinGecko is busy.</p>
+   <p>Prices come from CoinGecko's free public feed, in Philippine pesos. It limits how often it can be asked, so prices refresh about every 2 minutes, and the desk waits and tries again when CoinGecko is busy.</p>
    <p>This page is a learning tool. It never touches a real exchange or wallet, and nothing here is advice to buy or sell.</p>
   </footer>
  </div>
 </section>
 
 </main>
-<script src="app.js?v=10"></script>
+<script src="core.js?v=1"></script>
+<script src="app.js?v=11"></script>
 </body>
 </html>
