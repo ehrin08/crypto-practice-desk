@@ -1,49 +1,28 @@
 /* Crypto practice desk — standalone version.
    Practice only: pretend pesos, never connects to an exchange or wallet.
-   Data lives in this browser's localStorage. Prices come from CoinGecko's free public API. */
+   On the website, data lives in this browser's localStorage and prices come from CoinGecko's free public API.
+   Opened through start-bot.cmd, the bot on this PC (bot/server.js) keeps the account, gets prices and trades.
+   Shared logic is in core.js. */
 (()=>{
 'use strict';
 const $=i=>document.getElementById(i);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const POP=[['bitcoin','Bitcoin','BTC'],['ethereum','Ethereum','ETH'],['solana','Solana','SOL'],['ripple','XRP','XRP'],['binancecoin','BNB','BNB'],['dogecoin','Dogecoin','DOGE'],['cardano','Cardano','ADA'],['tron','TRON','TRX'],['chainlink','Chainlink','LINK'],['avalanche-2','Avalanche','AVAX'],['the-open-network','Toncoin','TON'],['shiba-inu','Shiba Inu','SHIB'],['polkadot','Polkadot','DOT'],['litecoin','Litecoin','LTC'],['tether','Tether','USDT']];
-const DEF={startBalance:100000,watchlist:['bitcoin','ethereum','solana','ripple','dogecoin'],manual:{},bot:{on:false,rules:[]}};
+const {ID_RE,POP,DEF,REFRESH,MINGAP,TYPES,clone,num,php,fq,pc,newId,cleanProfile,cleanTrades}=Core;
 const LS='crypto-practice-desk-v1',LP='crypto-practice-desk-prices-v1';
-const API='https://api.coingecko.com/api/v3/coins/markets',CHART='https://api.coingecko.com/api/v3/coins/';
-const REFRESH=120000,   // normal refresh: every 2 minutes
-      MINGAP=30000,     // never ask CoinGecko more than once per 30 s, even on button presses
-      ID_RE=/^[a-z0-9][a-z0-9-]{0,80}$/;
 const S={profile:clone(DEF),trades:[],prices:{}};
 let editWL=false,tab='panel-markets',lastTotal=null,newTrade=null,newCoin=null;const flash={};const openNotes=new Set();
-let ready=false,saveOk=true,pricesAt=0,nextAllowed=0,backoff=0,timer=null,inflight=null,wantIds='',botBusy=false,botLast='',btData=null,pendingBrm=null;const btCache={};
+let ready=false,saveOk=true,pricesAt=0,nextAllowed=0,backoff=0,timer=null,inflight=null,wantIds='',botBusy=false,botLast='',btData=null,pendingBrm=null,sigs={};const hist={},histAt={},models=new Map();
+// The bot on this PC, when the page was opened through it. `edits` counts changes made here, so an older answer can't undo them.
+const PC={on:false,down:false,rev:0,busy:false,dirty:false,edits:0};
 
 function replay(el,c){if(!el)return;el.classList.remove(c);void el.offsetWidth;el.classList.add(c)}
-function clone(o){return JSON.parse(JSON.stringify(o))}
-function num(v){const n=typeof v==='string'?parseFloat(v):v;return typeof n==='number'&&isFinite(n)?n:null}
-function php(n){if(n==null||!isFinite(n))return '—';const a=Math.abs(n),d=a>=1||a===0?2:a>=0.01?4:8;return new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP',minimumFractionDigits:d,maximumFractionDigits:d}).format(n)}
 function sgn(n){if(n==null||!isFinite(n))return '—';if(Math.abs(n)<0.005)n=0;return (n>0?'+':'')+new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP',minimumFractionDigits:2,maximumFractionDigits:2}).format(n)}
 function cls(n){return n>0.004?'up':n<-0.004?'dn':''}
-function fq(n){return (+n).toLocaleString('en-PH',{maximumFractionDigits:8})}
 function pct(n){if(n==null||!isFinite(n))return '—';if(Math.abs(n)<0.005)return '0.00%';return (n>0?'+':'')+n.toFixed(2)+'%'}
 function hm(t){return new Date(t).toLocaleTimeString('en-PH',{hour:'numeric',minute:'2-digit'})}
-function meta(id){const p=S.prices[id];if(p)return{name:p.name||id,sym:(p.sym||'').toUpperCase()};const q=POP.find(x=>x[0]===id);return q?{name:q[1],sym:q[2]}:{name:id,sym:''}}
-function priceOf(id){const p=S.prices[id]?.price;if(p>0)return{v:p,live:true};const m=num(S.profile.manual?.[id]);return m>0?{v:m,live:false}:{v:null,live:false}}
-function newId(){return Date.now().toString(36)+Math.random().toString(36).slice(2,8)}
-
-/* ---------- ledger ---------- */
-// Coins sold without a matching buy (say, the buy was deleted) earn nothing: no cash, no profit. `over` counts them per coin.
-function ledger(trades=S.trades){
- const t=[...trades].sort((a,b)=>a.at-b.at);
- let cash=num(S.profile.startBalance)??0,wins=0,sells=0,realized=0;const pos={},real={},over={};
- for(const x of t){const p=pos[x.coin]||(pos[x.coin]={qty:0,cost:0});
-  if(x.side==='buy'){cash-=x.total;p.qty+=x.qty;p.cost+=x.total}
-  else{const avg=p.qty>0?p.cost/p.qty:0,q=Math.min(x.qty,p.qty),extra=x.qty-q,got=extra>x.qty*1e-9?x.total*q/x.qty:x.total,r=got-avg*q;if(got!==x.total)over[x.coin]=(over[x.coin]||0)+extra;cash+=got;p.cost-=avg*q;p.qty-=q;if(p.qty<1e-12){p.qty=0;p.cost=0}if(!(q>0))continue;real[x.id]=r;realized+=r;sells++;if(r>0.004)wins++}}
- let mkt=0,open=0,missing=false;
- for(const [id,p] of Object.entries(pos)){if(p.qty<=0)continue;const pr=priceOf(id).v;if(pr==null){missing=true;mkt+=p.cost;continue}mkt+=p.qty*pr;open+=p.qty*pr-p.cost}
- return{cash,pos,real,over,wins,sells,realized,mkt,open,missing,total:cash+mkt};
-}
-// True when deleting this trade would leave a later sell with no coins behind it.
-function neededBySell(t){return t.side==='buy'&&(ledger(S.trades.filter(x=>x.id!==t.id)).over[t.coin]||0)>(ledger().over[t.coin]||0)+t.qty*1e-9}
-function held(){return Object.entries(ledger().pos).filter(([,p])=>p.qty>0).map(([id])=>id)}
+function meta(id){return Core.meta(id,S.prices)}
+function priceOf(id){return Core.priceOf(id,S)}
+function ledger(){return Core.ledger(S)}
 
 function spark(arr,up){
  if(!Array.isArray(arr)||arr.length<2)return '<span class="mut small">—</span>';
@@ -95,6 +74,8 @@ function render(){
  $('j-open').textContent=sgn(L.open);$('j-open').className=cls(L.open);
  $('j-empty').hidden=T.length>0;
  $('tab-j-n').textContent=T.length;$('tab-j-n').hidden=!T.length;
+ const fees=Core.feesOf(S.profile);for(const k of ['fee','slip'])if(document.activeElement!==$('f-'+k))$('f-'+k).value=fees[k];
+ $('j-fees').textContent=php(L.fees);
  if(document.activeElement!==$('s-start'))$('s-start').value=start;
  const open=document.activeElement?.id;
  if(open&&open.startsWith('o-'))return;
@@ -121,9 +102,9 @@ function ticket(L=ledger()){
  const h=L.pos[id]?.qty||0;
  $('t-held').textContent=id?`You hold ${fq(h)} ${meta(id).sym||meta(id).name}. Cash ${php(L.cash)}.`:'';
  $('t-all').hidden=!sell;
- const amt=num($('t-amt').value),unit=$('t-unit').value;
+ const amt=num($('t-amt').value);
  let prev='';
- if(amt>0&&pr.v>0){const q=unit==='php'?amt/pr.v:amt,tot=q*pr.v;prev=sell?`You'd sell ${fq(q)} for ${php(tot)}.`:`You'd get ${fq(q)} ${meta(id).sym||''} for ${php(tot)}.`}
+ if(amt>0&&pr.v>0){const x=fill(amt,sell,pr.v),c=x.fee>0?`, with a ${php(x.fee)} fee included`:'';prev=sell?`You'd sell ${fq(x.qty)} and get ${php(x.total)}${x.fee>0?` after a ${php(x.fee)} fee`:''}.`:`You'd get ${fq(x.qty)} ${meta(id).sym||''} for ${php(x.total)}${c}.`}
  $('t-prev').textContent=prev;
  $('t-go').disabled=!ready||!id;
  $('t-go').textContent=sell?'Place practice sell':'Place practice buy';
@@ -133,41 +114,58 @@ function note(t){$('save-note').textContent=t;$('save-note').hidden=!t}
 function tmsg(t,bad){$('t-msg').textContent=t;$('t-msg').className='msg'+(bad?' bad':' ok');replay($('t-msg'),'pop')}
 
 /* ---------- storage (this browser only) ---------- */
-function validTrade(x){return x&&typeof x==='object'&&typeof x.id==='string'&&x.id.length<=64&&typeof x.coin==='string'&&ID_RE.test(x.coin)&&(x.side==='buy'||x.side==='sell')&&num(x.qty)>0&&num(x.price)>0&&num(x.total)>0&&num(x.at)>0}
-function cleanTrade(x){return{id:x.id,coin:x.coin,name:typeof x.name==='string'?x.name.slice(0,100):x.coin,side:x.side,qty:+x.qty,price:+x.price,total:+x.total,at:+x.at,why:typeof x.why==='string'?x.why.slice(0,2000):'',outcome:typeof x.outcome==='string'?x.outcome.slice(0,4000):'',src:x.src==='manual'?'manual':'live',...(x.bot===true?{bot:true,rule:typeof x.rule==='string'?x.rule.slice(0,64):''}:{})}}
-function cleanRule(r){
- if(!r||typeof r!=='object'||typeof r.id!=='string'||typeof r.coin!=='string'||!ID_RE.test(r.coin))return null;
- const amt=num(r.amt),drop=num(r.drop),rise=num(r.rise),stop=num(r.stop)??0;
- if(!(amt>0&&drop>0&&drop<100&&rise>0&&stop>=0&&stop<100))return null;
- const qty=num(r.qty)>0?num(r.qty):0,entry=num(r.entry)>0?num(r.entry):null;
- return{id:r.id.slice(0,64),coin:r.coin,amt,drop,rise,stop,off:r.off===true,hi:num(r.hi)>0?num(r.hi):null,qty:qty&&entry?qty:0,entry:qty&&entry?entry:null,short:r.short===true};
-}
-function cleanProfile(p){
- const o=clone(DEF);if(!p||typeof p!=='object')return o;
- const sb=num(p.startBalance);if(sb!=null&&sb>=0)o.startBalance=sb;
- if(Array.isArray(p.watchlist))o.watchlist=[...new Set(p.watchlist.filter(x=>typeof x==='string'&&ID_RE.test(x)))].slice(0,100);
- if(p.manual&&typeof p.manual==='object')for(const [k,v] of Object.entries(p.manual))if(ID_RE.test(k)&&num(v)>0)o.manual[k]=num(v);
- if(p.bot&&typeof p.bot==='object'){o.bot.on=p.bot.on===true;if(Array.isArray(p.bot.rules))o.bot.rules=p.bot.rules.map(cleanRule).filter(Boolean).slice(0,50)}
- return o;
-}
-function loadAccount(){try{const d=JSON.parse(localStorage.getItem(LS)||'null');if(d){S.profile=cleanProfile(d.profile);S.trades=Array.isArray(d.trades)?d.trades.filter(validTrade).map(cleanTrade):[]}}catch(e){}}
+function loadAccount(){try{const d=JSON.parse(localStorage.getItem(LS)||'null');if(d){S.profile=cleanProfile(d.profile);S.trades=cleanTrades(d.trades)}}catch(e){}}
 function load(){loadAccount();
  try{const c=JSON.parse(localStorage.getItem(LP)||'null');if(c&&c.prices&&typeof c.prices==='object'){S.prices=c.prices;pricesAt=num(c.at)||0}}catch(e){}}
-function save(){try{localStorage.setItem(LS,JSON.stringify({profile:S.profile,trades:S.trades}));saveOk=true;return true}catch(e){saveOk=false;note('Saving failed in this browser, so changes may be lost when you leave. Save a backup file to be safe.');return false}}
+function save(){if(PC.on){PC.edits++;PC.dirty=true;pcPush();return true}
+ try{localStorage.setItem(LS,JSON.stringify({profile:S.profile,trades:S.trades}));saveOk=true;return true}catch(e){saveOk=false;note('Saving failed in this browser, so changes may be lost when you leave. Save a backup file to be safe.');return false}}
+/* ---------- the bot on this PC ---------- */
+async function pcAsk(path,o={}){return fetch(path,{...o,cache:'no-store',headers:{'content-type':'application/json'},signal:AbortSignal.timeout(30000)})}
+function pcDown(){PC.down=true;note('The bot has stopped, so nothing is trading and changes are off. Double-click start-bot.cmd to start it again.');setP('bad','The bot on this PC is not running.')}
+function pcTake(d){
+ const back=PC.down;PC.down=false;if(back)note('');
+ const moved=d.pricesAt!==pricesAt,sg=JSON.stringify(d.sigs)!==JSON.stringify(sigs);let draw=back||moved||sg||d.last!==botLast;
+ if(d.profile){S.profile=cleanProfile(d.profile);S.trades=cleanTrades(d.trades);draw=true}
+ if(d.prices){for(const [id,p] of Object.entries(d.prices)){const old=S.prices[id]?.price;if(old>0&&p.price!==old)flash[id]=p.price>old?'up':'dn'}S.prices=d.prices}
+ PC.rev=d.rev;pricesAt=d.pricesAt;sigs=d.sigs||{};botLast=d.last||'';setP(d.status?.state||'',d.status?.text||'',moved&&pricesAt>0);
+ if(draw)render();
+}
+async function pcPull(all){
+ if(PC.busy||PC.dirty)return;const n=PC.edits;
+ try{const r=await pcAsk('/api/state'+(all?'':'?rev='+PC.rev+'&at='+pricesAt));if(!r.ok)throw 0;const d=await r.json();if(n===PC.edits)pcTake(d)}catch(e){if(!PC.down)pcDown()}
+}
+// Sends changes one at a time. If the bot traded first, its version wins and you are asked to repeat yours.
+async function pcPush(){
+ if(PC.busy)return;PC.busy=true;let lost='';
+ while(PC.dirty){PC.dirty=false;
+  try{const r=await pcAsk('/api/state',{method:'PUT',body:JSON.stringify({rev:PC.rev,profile:S.profile,trades:S.trades})});
+   if(r.ok){PC.rev=(await r.json()).rev;if(!PC.dirty)note('')}
+   else{PC.dirty=false;lost=r.status===409?'The bot traded at the same moment, so your last change was not saved. Please do it again.':'The bot could not save your last change. Check your disk space, then do it again.'}
+  }catch(e){PC.dirty=false;lost='The bot stopped before your last change was saved. Start it again, then check your journal.'}
+ }
+ PC.busy=false;await pcPull(!!lost);
+ if(lost&&!PC.down){note(lost);tmsg('Not saved. See the message at the top.',1)}
+}
+function pcBlocked(){if(PC.down)pcDown();return PC.down}
+async function pcFind(){
+ if(!['localhost','127.0.0.1'].includes(location.hostname))return;
+ try{const r=await pcAsk('/api/state'),d=await r.json();if(d.app!=='crypto-practice-desk')return;PC.on=true;pcTake(d);setInterval(()=>pcPull(),4000)}catch(e){}
+}
 function savePrices(){try{localStorage.setItem(LP,JSON.stringify({prices:S.prices,at:pricesAt}))}catch(e){}}
 
 /* ---------- prices from CoinGecko's free public API ---------- */
 function setP(state,text,fresh){$('p-dot').className='dot'+(state==='live'?' live':state==='bad'?' bad':'');$('p-text').textContent=text;if(fresh)replay($('p-dot'),'ping')}
-function wanted(){return [...new Set([...(S.profile.watchlist||[]),...held(),...(S.profile.bot?.rules||[]).map(r=>r.coin)])].sort()}
+function wanted(){return Core.wanted(S)}
 // A hidden tab stops asking for prices, unless the bot has rules to watch.
-function botActive(){const B=S.profile.bot;return !!B?.on&&B.rules.some(r=>!r.off)}
+function botActive(){return Core.botActive(S.profile)}
 function schedule(){
- clearTimeout(timer);if(document.hidden&&!botActive())return;
+ clearTimeout(timer);if(PC.on||document.hidden&&!botActive())return;
  const now=Date.now(),changed=wanted().join(',')!==wantIds;
  const due=changed?now:pricesAt+REFRESH;
  timer=setTimeout(()=>fetchPrices(false),Math.max(due,nextAllowed,now+1000)-now);
 }
 async function fetchPrices(manual){
+ if(PC.on){if(!manual)return;const was=pricesAt;try{const d=await(await pcAsk('/api/refresh',{method:'POST',body:'{}'})).json();await pcPull();if(pricesAt===was&&!PC.down&&d.nextAllowed>Date.now())setP(pricesAt?'live':'bad','CoinGecko asks us to wait a little, so the next update is after '+hm(d.nextAllowed)+'.')}catch(e){pcDown()}return}
  const ids=wanted();
  if(!ids.length){setP('','Add a coin to see prices.');wantIds='';return}
  if(inflight)return inflight;
@@ -177,7 +175,7 @@ async function fetchPrices(manual){
   schedule();return;
  }
  if(!pricesAt)setP('','Loading live prices…');
- const url=API+'?'+new URLSearchParams({vs_currency:'php',ids:ids.join(','),order:'market_cap_desc',per_page:String(Math.min(250,Math.max(ids.length,10))),page:'1',sparkline:'true',price_change_percentage:'24h'});
+ const url=Core.pricesUrl(ids);
  inflight=(async()=>{
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),15000);
   try{
@@ -190,15 +188,13 @@ async function fetchPrices(manual){
     return;
    }
    if(!r.ok)throw new Error('HTTP '+r.status);
-   const rows=await r.json();
-   if(!Array.isArray(rows))throw new Error('bad answer');
-   for(const x of rows){if(typeof x?.id!=='string')continue;const price=num(x.current_price);if(price==null)continue;
-    const old=S.prices[x.id]?.price;if(old>0&&price!==old)flash[x.id]=price>old?'up':'dn';
-    S.prices[x.id]={price,name:typeof x.name==='string'?x.name:x.id,sym:typeof x.symbol==='string'?x.symbol:'',ch:num(x.price_change_percentage_24h_in_currency??x.price_change_percentage_24h),spark:Array.isArray(x.sparkline_in_7d?.price)?x.sparkline_in_7d.price.filter(v=>typeof v==='number'):null}}
+   const got=Core.readPrices(await r.json());
+   for(const [id,p] of Object.entries(got)){const old=S.prices[id]?.price;if(old>0&&p.price!==old)flash[id]=p.price>old?'up':'dn';S.prices[id]=p}
    backoff=0;pricesAt=Date.now();nextAllowed=pricesAt+MINGAP;wantIds=ids.join(',');savePrices();
-   const miss=ids.filter(id=>!rows.some(x=>x?.id===id));
+   const miss=ids.filter(id=>!got[id]);
    setP('live','Live from CoinGecko, updated '+hm(pricesAt)+'.'+(miss.length?' No price found for: '+miss.join(', ')+'. Check the coin id, or type a price on the ticket.':''),true);
-   render();botTick();
+   render();botTick(miss);
+   const need=Core.needHistory(S.profile,hist)[0];if(need)pastPrices(need).then(()=>botTick(miss)).catch(()=>{}); // one coin per update
   }catch(e){
    backoff=Math.min(backoff?backoff*2:60000,600000);nextAllowed=Date.now()+backoff;
    setP('bad',(pricesAt?'Prices may be out of date (last update '+hm(pricesAt)+'). ':'')+"Couldn't reach CoinGecko. Trying again at "+hm(nextAllowed)+'. Until then, you can type a price on the trade ticket to practise.');
@@ -211,46 +207,48 @@ document.addEventListener('visibilitychange',schedule);
 /* ---------- practice bot ---------- */
 function bmsg(t,bad){$('bot-msg').textContent=t;$('bot-msg').className='msg inl'+(bad?' bad':'');replay($('bot-msg'),'pop')}
 function btm(t,bad){$('bt-msg').textContent=t;$('bt-msg').className='msg'+(bad?' bad':'')}
-function pc(n){return (+n).toLocaleString('en-PH',{maximumFractionDigits:2})+'%'}
-function ruleText(r){return 'Buy '+php(r.amt)+' after a '+pc(r.drop)+' drop from its recent high. Sell at +'+pc(r.rise)+(r.stop>0?', or at a '+pc(r.stop)+' loss':'')+'.'}
-// One price step for one rule. Changes the rule's state and returns a buy or sell, or null.
-function step(r,p,cash,heldQty){
- if(r.qty>0){
-  const q=Math.min(r.qty,heldQty);
-  if(!(q>1e-12)){r.qty=0;r.entry=null;r.hi=p;r.short=false;return null}
-  const ch=(p/r.entry-1)*100;
-  if(ch>=r.rise||(r.stop>0&&ch<=-r.stop)){const why=ch>=r.rise?'up '+pc(ch)+' from the bot\u2019s buy price, reaching your +'+pc(r.rise)+' target':'down '+pc(-ch)+' from the bot\u2019s buy price, past your '+pc(r.stop)+' stop-loss';r.qty=0;r.entry=null;r.hi=p;return{act:'sell',qty:q,why}}
-  return null;
- }
- r.hi=Math.max(r.hi>0?r.hi:p,p);
- const dd=(1-p/r.hi)*100;
- if(dd>=r.drop){
-  if(cash+1e-6<r.amt){r.short=true;return null}
-  const hi=r.hi;r.short=false;r.qty=r.amt/p;r.entry=p;r.hi=null;
-  return{act:'buy',qty:r.qty,why:'down '+pc(dd)+' from its recent high of '+php(hi)+', past your '+pc(r.drop)+' drop'};
- }
- if(r.short)r.short=false;
- return null;
+function ruleText(r){
+ const stop=r.stop>0?', or at a '+pc(r.stop)+' loss':'';
+ if(r.type==='trend')return 'Buy '+php(r.amt)+' when the '+r.fast+'-hour average rises above the '+r.slow+'-hour average. Sell when it falls below'+stop+'.';
+ if(r.type==='schedule')return 'Buy '+php(r.amt)+' every '+r.every+' until '+php(r.limit)+' is spent.';
+ if(r.type==='grid')return r.steps+' buys of '+php(r.limit/r.steps)+' between '+php(r.lo)+' and '+php(r.top)+', each sold one step higher.'+(r.stop>0?' Stops '+pc(r.stop)+' below the range.':'');
+ if(r.type==='predict')return 'Buy '+php(r.amt)+' when the chance of a rise is '+pc(r.conf)+' or more. Sell when it falls below 50%'+stop+'.';
+ return 'Buy '+php(r.amt)+' after a '+pc(r.drop)+' drop from its recent high. Sell at +'+pc(r.rise)+stop+'.';
 }
-function botTick(){
+function ruleState(r,on){
+ const m=meta(r.coin),pr=priceOf(r.coin),g=sigs[r.id],unit=m.sym||m.name;
+ if(r.stopped)return 'Stopped: the price fell below your range. Resume to start again.';
+ if(r.off)return 'Paused';
+ const chance=g?.prob!=null?'Chance of a rise in 24 hours: '+Math.round(g.prob*100)+'%.':'';
+ if(r.type==='schedule'){
+  if(r.spent+r.amt>r.limit+1e-6)return 'Done: spent '+php(r.spent)+' of '+php(r.limit);
+  return 'Spent '+php(r.spent)+' of '+php(r.limit)+'. '+(r.short?'Waiting: not enough practice cash.':r.next>Date.now()?'Next buy '+new Date(r.next).toLocaleString('en-PH',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+'.':on?'Buys at the next price.':'Buys when the bot is on.');
+ }
+ if(r.type==='grid'){
+  if(!on&&!r.lots.length)return 'Starts watching when the bot is on';
+  return 'Holding '+r.lots.length+' of '+r.steps+' steps'+(r.lots.length?', '+fq(Core.rulePos(r))+' '+unit:'')+'.'+(r.short?' Not enough practice cash for the last step.':'');
+ }
+ if(r.qty>0){const ch=pr.live&&r.entry?(pr.v/r.entry-1)*100:null;return 'Holding '+fq(r.qty)+' '+unit+' bought at '+php(r.entry)+(ch!=null?' ('+pct(ch)+')':'')+(chance?'. '+chance:'')}
+ if(r.short)return 'Waiting: not enough practice cash for '+php(r.amt);
+ if(!on)return 'Starts watching when the bot is on';
+ if(r.type==='dip')return r.hi>0?'Buys at or below '+php(r.hi*(1-r.drop/100))+'. Recent high '+php(r.hi)+'.':'Waiting for the next price';
+ if(!g||g.none==='wait')return 'Getting past hourly prices…';
+ if(g.none==='short')return 'Not enough past prices for this rule yet';
+ return r.type==='predict'?chance+' Buys at '+pc(r.conf)+'.':g.above?'Already above. Buys at the next fresh cross.':'Below for now. Buys when it crosses above.';
+}
+function ruleName(r){const m=meta(r.coin).name+': ';return m+(r.type==='trend'?'trend, '+r.fast+' over '+r.slow+' hours':r.type==='schedule'?php(r.amt)+' every '+r.every:r.type==='grid'?'grid, '+php(r.lo)+' to '+php(r.top):r.type==='predict'?'predict, buy at '+pc(r.conf):'buy on a '+pc(r.drop)+' drop, sell at +'+pc(r.rise)+(r.stop>0?', stop at '+pc(r.stop):''))}
+function readSignals(){if(!PC.on)sigs=Core.signals(S.profile,hist,Date.now(),models)}
+// The website's own bot. When the page runs from this PC, bot/server.js trades instead.
+function botTick(miss=[]){
+ if(PC.on)return;
  if(saveOk)loadAccount(); // another open tab may have traded since
- const B=S.profile.bot;
- if(!ready||botBusy||!B?.on||!B.rules?.length||!pricesAt||Date.now()-pricesAt>300000)return;
+ if(!ready||botBusy||!S.profile.bot?.on||!pricesAt||Date.now()-pricesAt>Core.STALE){render();return}
  botBusy=true;
  try{
-  const L=ledger(),hq={},made=[];let cash=L.cash,changed=false;
-  for(const [k,v] of Object.entries(L.pos))hq[k]=v.qty;
-  for(const r of B.rules){
-   if(r.off)continue;const p=S.prices[r.coin]?.price;if(!(p>0))continue;
-   const before=JSON.stringify(r),a=step(r,p,cash,hq[r.coin]||0);
-   if(JSON.stringify(r)!==before)changed=true;
-   if(!a)continue;
-   const m=meta(r.coin),tot=a.qty*p;
-   if(a.act==='buy'){cash-=tot;hq[r.coin]=(hq[r.coin]||0)+a.qty}else{cash+=tot;hq[r.coin]=(hq[r.coin]||0)-a.qty}
-   made.push({id:newId(),coin:r.coin,name:m.name,side:a.act,qty:a.qty,price:p,total:tot,at:Date.now(),why:'Bot rule: '+m.name+' was '+a.why+'.',outcome:'',src:'live',bot:true,rule:r.id});
-  }
-  if(made.length){S.trades=S.trades.concat(made);const t=made[made.length-1],m=meta(t.coin);botLast='Last bot trade: '+(t.side==='buy'?'bought ':'sold ')+fq(t.qty)+' '+(m.sym||m.name)+' for '+php(t.total)+' at '+hm(t.at)+'.'}
-  if(changed||made.length)save();
+  readSignals();
+  const W={profile:S.profile,trades:S.trades,prices:Object.fromEntries(Object.entries(S.prices).filter(([id])=>!miss.includes(id)))},{made,changed}=Core.runTick(W,{sigs:Core.usable(sigs)});S.trades=W.trades;
+  if(made.length){const t=made[made.length-1],m=meta(t.coin);botLast='Last bot trade: '+(t.side==='buy'?'bought ':'sold ')+fq(t.qty)+' '+(m.sym||m.name)+' for '+php(t.total)+' at '+hm(t.at)+'.'}
+  if(changed)save();
  }finally{botBusy=false;render()}
 }
 function renderBot(opts){
@@ -259,54 +257,59 @@ function renderBot(opts){
  $('b-state').innerHTML='<span><span class="dot'+(B.on?' live':'')+'"></span>'+esc(B.on?(rs.some(r=>!r.off)?'The bot is on and checks each price update.':rs.length?'The bot is on, but every rule is paused.':'The bot is on, but it has no rules yet.'):'The bot is off.')+'</span>'+(botLast?'<span>'+esc(botLast)+'</span>':'');
  $('b-state').hidden=!B.on&&!botLast;
  $('b-empty').hidden=rs.length>0;$('b-table').hidden=!rs.length;
- $('b-rules').innerHTML=rs.map(r=>{const m=meta(r.coin),pr=priceOf(r.coin);let st;
-  if(r.off)st='Paused';
-  else if(r.qty>0){const ch=pr.live&&r.entry?(pr.v/r.entry-1)*100:null;st='Holding '+fq(r.qty)+' '+(m.sym||m.name)+' bought at '+php(r.entry)+(ch!=null?' ('+pct(ch)+')':'')}
-  else if(r.short)st='Waiting: not enough practice cash for '+php(r.amt);
-  else if(r.hi>0)st='Buys at or below '+php(r.hi*(1-r.drop/100))+'. Recent high '+php(r.hi)+'.';
-  else st=B.on?'Waiting for the next price':'Starts watching when the bot is on';
-  return `<tr><td class="coin"><b>${esc(m.name)}</b><span>${esc(m.sym)}</span></td><td>${esc(ruleText(r))}</td><td>${esc(st)}</td><td class="n"><div class="acts"><button class="btn quiet sm" type="button" data-bt="${esc(r.id)}">Backtest</button><button class="btn quiet sm" type="button" data-bpause="${esc(r.id)}">${r.off?'Resume':'Pause'}</button><button class="btn quiet sm" type="button" data-brm="${esc(r.id)}">${pendingBrm===r.id?'Tap again to remove':'Remove'}</button></div></td></tr>`}).join('');
+ $('b-rules').innerHTML=rs.map(r=>{const m=meta(r.coin);
+  return `<tr><td class="coin"><b>${esc(m.name)}</b><span>${esc(TYPES[r.type])}</span></td><td>${esc(ruleText(r))}</td><td>${esc(ruleState(r,B.on))}</td><td class="n"><div class="acts"><button class="btn quiet sm" type="button" data-bt="${esc(r.id)}">Backtest</button><button class="btn quiet sm" type="button" data-bpause="${esc(r.id)}">${r.off?'Resume':'Pause'}</button><button class="btn quiet sm" type="button" data-brm="${esc(r.id)}">${pendingBrm===r.id?'Tap again to remove':'Remove'}</button></div></td></tr>`}).join('');
  const bc=$('b-coin').value;$('b-coin').innerHTML=opts.length?opts.map(id=>`<option value="${esc(id)}">${esc(meta(id).name)}</option>`).join(''):'<option value="">Add a coin to your watchlist first</option>';if(opts.includes(bc))$('b-coin').value=bc;
- const br=$('bt-rule').value;$('bt-rule').innerHTML=rs.length?rs.map(r=>`<option value="${esc(r.id)}">${esc(meta(r.coin).name+': buy on a '+pc(r.drop)+' drop, sell at +'+pc(r.rise)+(r.stop>0?', stop at '+pc(r.stop):''))}</option>`).join(''):'<option value="">Add a rule first</option>';if(rs.some(r=>r.id===br))$('bt-rule').value=br;
+ const br=$('bt-rule').value;$('bt-rule').innerHTML=rs.length?rs.map(r=>`<option value="${esc(r.id)}">${esc(ruleName(r))}</option>`).join(''):'<option value="">Add a rule first</option>';if(rs.some(r=>r.id===br))$('bt-rule').value=br;
+ ruleForm();
 }
-function backtest(p,rule){
- const r={...rule,hi:null,qty:0,entry:null,short:false},tr=[];let real=0,cost=0,wins=0,sells=0;
- p.forEach((v,i)=>{const a=step(r,v,Infinity,r.qty);if(!a)return;
-  if(a.act==='buy'){cost=a.qty*v;tr.push({i,side:'buy',p:v})}else{const g=a.qty*v-cost;real+=g;sells++;if(g>0.004)wins++;cost=0;tr.push({i,side:'sell',p:v})}});
- const last=p[p.length-1],open=r.qty>0?r.qty*last-cost:0;
- return{tr,bot:real+open,hold:rule.amt*(last/p[0]-1),wins,sells,buys:tr.filter(t=>t.side==='buy').length,holding:r.qty>0};
+// Shows only the fields the chosen strategy needs, and suggests a grid around today's price.
+let gridFor='';
+function ruleForm(){
+ const type=$('b-type').value,coin=$('b-coin').value,p=priceOf(coin).v;
+ for(const e of document.querySelectorAll('#b-form [data-for]'))e.hidden=!e.dataset.for.split(' ').includes(type);
+ $('b-about').textContent={dip:'Buys after a drop and hopes for a bounce. Tends to do worst when a price keeps falling.',trend:'Buys when the recent average price climbs above the longer one. Tends to lose small amounts often when the price moves sideways.',schedule:'Buys the same amount each time, whatever the price is. It never sells, so you decide when to.',grid:'Splits your limit into equal buys inside a price range, and sells each one a step higher. Can lose badly if the price falls out of the range.',predict:'Learns from about 90 days of hourly prices and volume, then estimates the chance of a rise bigger than your trading costs in the next 24 hours. It holds for at least 24 hours unless the stop-loss is hit. Run a backtest to see whether its guesses beat luck.'}[type];
+ $('b-stop-l').textContent=type==='grid'?'Stop when this far below the range (%)':'Stop-loss when down (%)';
+ if(type==='grid'&&p>0&&gridFor!==coin){gridFor=coin;const r=v=>+v.toPrecision(3);$('b-lo').value=r(p*.9);$('b-top').value=r(p*1.1)}
 }
-async function pastPrices(coin,days){
- const key=coin+'|'+days,c=btCache[key];if(c&&Date.now()-c.at<600000)return c.s;
- const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),20000);
- try{
-  const r=await fetch(CHART+encodeURIComponent(coin)+'/market_chart?'+new URLSearchParams({vs_currency:'php',days:String(days)}),{signal:ctl.signal,headers:{accept:'application/json'}});
-  if(r.status===429)throw{code:'busy'};
-  if(r.status===404)throw{code:'nocoin'};
-  if(!r.ok)throw{code:'http'};
-  const d=await r.json(),raw=Array.isArray(d?.prices)?d.prices.filter(x=>Array.isArray(x)&&num(x[0])>0&&num(x[1])>0):[];
-  const s={p:raw.map(x=>+x[1]),ts:raw.map(x=>+x[0])};btCache[key]={at:Date.now(),s};return s;
- }catch(e){if(e?.code)throw e;throw{code:'net'}}finally{clearTimeout(to)}
+
+async function pastPrices(coin){
+ if(hist[coin]&&Date.now()-histAt[coin]<600000)return hist[coin];
+ let r;
+ try{r=await fetch(PC.on?'/api/history?coin='+encodeURIComponent(coin):Core.historyUrl(coin),{signal:AbortSignal.timeout(25000),headers:{accept:'application/json'}})}catch(e){throw{code:'net'}}
+ if(PC.on&&!r.ok)throw{code:(await r.json().catch(()=>({}))).error||'net'};
+ if(r.status===429)throw{code:'busy'};
+ if(r.status===404)throw{code:'nocoin'};
+ if(!r.ok)throw{code:'net'};
+ let d;try{d=await r.json()}catch(e){throw{code:'net'}}
+ histAt[coin]=Date.now();return hist[coin]=PC.on?d:Core.toBars(d?.prices,d?.total_volumes);
 }
+function idle(r,name){return {dip:name+' never dropped '+pc(r.drop||0)+' from a high',trend:'the averages never made a fresh upward cross',grid:'the price never came down to a grid step',predict:'the estimated chance never reached '+pc(r.conf||0),schedule:'there was nothing to buy'}[r.type]}
 async function runBT(){
  const r=(S.profile.bot?.rules||[]).find(x=>x.id===$('bt-rule').value);
  if(!r)return btm('Add a rule first, then pick it here.',1);
- const days=$('bt-days').value,m=meta(r.coin);
- btm('Getting '+days+' days of '+m.name+' prices\u2026');$('bt-go').disabled=true;
+ const m=meta(r.coin);
+ btm('Testing on past '+m.name+' prices\u2026');$('bt-go').disabled=true;
  try{
-  const s=await pastPrices(r.coin,days);
-  if(!s||s.p.length<3){btm('CoinGecko sent no past prices for '+m.name+'.',1);return}
-  const R=backtest(s.p,r),h=(R.hold>=0?'made ':'lost ')+php(Math.abs(R.hold));
-  btData={...s,tr:R.tr};
-  $('bt-head').textContent=R.buys?'Over the last '+days+' days, this rule would have '+(R.bot>=0?'made ':'lost ')+php(Math.abs(R.bot))+'. Buying '+php(r.amt)+' of '+m.name+' at the start and holding would have '+h+'.':'Over the last '+days+' days, '+m.name+' never dropped '+pc(r.drop)+' from a high between price points, so this rule would not have traded. Buying '+php(r.amt)+' at the start and holding would have '+h+'.';
+  const b=await pastPrices(r.coin);await new Promise(ok=>setTimeout(ok,30)); // let the message show before the sums start
+  const R=Core.backtest(b,r,Core.feesOf(S.profile),+$('bt-days').value),said=n=>(n>=0?'made ':'lost ')+php(Math.abs(n));
+  if(R.tooShort){btm('There are not enough past prices for '+m.name+' to test this rule.',1);$('bt-out').hidden=true;btData=null;return}
+  btData=R;const days=Math.round(R.days);
+  $('bt-head').textContent=R.buys?'Over the last '+days+' days, after costs, this rule would have '+said(R.bot)+'. Putting the same '+php(R.money)+' into '+m.name+' at the start and holding would have '+said(R.hold)+'.':'Over the last '+days+' days, '+idle(r,m.name)+', so this rule would not have traded. Putting '+php(R.money)+' into '+m.name+' at the start and holding would have '+said(R.hold)+'.';
   $('bt-bot').textContent=sgn(R.bot);$('bt-bot').className=cls(R.bot);
   $('bt-hold').textContent=sgn(R.hold);$('bt-hold').className=cls(R.hold);
-  $('bt-n').textContent=R.buys+' buys, '+R.sells+' sells';
+  $('bt-cost').textContent=php(R.costs);$('bt-drop').textContent=R.buys?pc(+R.drop.toFixed(1)):'\u2014';
+  $('bt-n').textContent=R.buys+(R.buys===1?' buy, ':' buys, ')+R.sells+(R.sells===1?' sell':' sells');
   $('bt-w').textContent=R.sells?R.wins+' of '+R.sells:'\u2014';
-  const hrs=Math.max(1,Math.round(+days*24/Math.max(1,s.p.length-1)));
-  $('bt-note').textContent=(R.holding?'The bot was still holding at the end, so that part is valued at the last price. ':'')+'This uses '+s.p.length+' price points, about one every '+hrs+' hour'+(hrs===1?'':'s')+', so it misses quick moves between them. How a rule did in the past doesn\u2019t tell you how it will do next.';
+  const c=R.report,pp=v=>(v*100).toFixed(1)+'%';$('bt-card').hidden=r.type!=='predict';
+  if(r.type==='predict'){
+   $('bt-verdict').textContent=!c?'There is not enough unseen data to judge the predictions.':c.better?'The predictions beat simple guessing in this period. That can still stop working at any time.':c.acc>c.guess?'The predictions were only slightly ahead of simple guessing, which could easily be luck.':'The predictions did no better than simple guessing, so don\u2019t rely on them for '+m.name+'.';
+   $('bt-acc').textContent=c?pp(c.acc):'\u2014';$('bt-guess').textContent=c?pp(c.guess):'\u2014';
+   $('bt-how').textContent=c?'Checked on '+c.days+' days the model had not seen when it made each guess. \u201cSimple guessing\u201d means always picking whichever outcome was more common. The price rose by more than your trading costs within 24 hours '+pp(c.ups)+' of the time.':'';
+  }
+  $('bt-note').textContent=(R.stopped?'The price fell below the range, so the grid sold everything and stopped. ':'')+(R.holding?'The bot was still holding at the end, so that part is valued at the last price. ':'')+(r.type==='grid'?'If you picked this range by looking at recent prices, the test already knew where the price would go, so expect worse from now on. ':'')+(r.type==='predict'?'Predictions need earlier days to learn from, so the test covers '+days+' days. ':'')+'This uses one price an hour, so it misses quick moves in between. How a rule did in the past doesn\u2019t tell you how it will do next.';
   $('bt-out').hidden=false;btm('');drawBT(true);
- }catch(e){btm(e?.code==='busy'?'CoinGecko is busy right now. Wait a minute, then try again.':e?.code==='nocoin'?'CoinGecko has no past prices for '+m.name+'. Check the coin id.':"Couldn't reach CoinGecko for past prices. Try again in a moment.",1)}
+ }catch(e){btm(e?.code==='busy'?'CoinGecko is busy right now. Wait a minute, then try again.':e?.code==='nocoin'?'CoinGecko has no past prices for '+m.name+'. Check the coin id.':"Couldn't get past prices. Try again in a moment.",1)}
  finally{$('bt-go').disabled=false}
 }
 function drawBT(fresh){
@@ -319,21 +322,23 @@ function drawBT(fresh){
 }
 if(typeof ResizeObserver==='function')new ResizeObserver(()=>drawBT()).observe($('bt-svg'));
 
+// A rule that was off starts watching afresh, but keeps the coins it bought and what it has spent.
+function wake(r){return r.type==='schedule'?{...r,short:false}:r.type==='grid'?{...r,last:null,short:false,stopped:false}:r.qty>0?r:Core.freshRule(r)}
 function botClick(b){
  if(b.dataset.bt){$('bt-rule').value=b.dataset.bt;$('h-bt').closest('.card').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});runBT();return true}
- if(b.dataset.bpause){const id=b.dataset.bpause,B=S.profile.bot;B.rules=B.rules.map(r=>r.id===id?{...r,off:!r.off,hi:r.off&&!(r.qty>0)?null:r.hi,short:false}:r);save();render();return true}
+ if(b.dataset.bpause){const id=b.dataset.bpause,B=S.profile.bot;B.rules=B.rules.map(r=>r.id===id?{...(r.off?wake(r):r),off:!r.off,short:false}:r);save();render();return true}
  if(b.dataset.brm){const id=b.dataset.brm,B=S.profile.bot;if(pendingBrm!==id){pendingBrm=id;b.textContent='Tap again to remove';setTimeout(()=>{if(pendingBrm===id){pendingBrm=null;render()}},4000);return true}
-  pendingBrm=null;const had=B.rules.find(r=>r.id===id)?.qty>0;B.rules=B.rules.filter(r=>r.id!==id);save();render();bmsg(had?'Rule removed. Coins it bought stay in your holdings.':'Rule removed.');schedule();return true}
+  pendingBrm=null;const had=Core.rulePos(B.rules.find(r=>r.id===id)||{})>0;B.rules=B.rules.filter(r=>r.id!==id);save();render();bmsg(had?'Rule removed. Coins it bought stay in your holdings.':'Rule removed.');schedule();return true}
  switch(b.id){
   case 'b-power':{const B=S.profile.bot||{on:false,rules:[]},rs=B.rules||[],on=!B.on;if(on&&!rs.length){bmsg('Add a rule first, then switch the bot on.',1);return true}
-   S.profile.bot={...B,on,rules:rs.map(r=>on&&!(r.qty>0)?{...r,hi:null,short:false}:r)};save();render();bmsg(on?'Bot on. It trades on the next price update.':'Bot off. Coins it bought stay in your holdings.');if(on)botTick();return true}
-  case 'b-add':{const coin=$('b-coin').value,amt=num($('b-amt').value),drop=num($('b-drop').value),rise=num($('b-rise').value),stop=num($('b-stop').value)??0;
-   if(!coin){bmsg('Add a coin to your watchlist first.',1);return true}
-   if(!(amt>0)){bmsg('Enter how many pesos the bot buys each time.',1);return true}
-   if(!(drop>0&&drop<100)){bmsg('Enter a drop between 0 and 100%.',1);return true}
-   if(!(rise>0)){bmsg('Enter how much it should be up before the bot sells.',1);return true}
-   if(stop<0||stop>=100){bmsg('Leave stop-loss blank, or enter a number under 100.',1);return true}
-   const B=S.profile.bot||{on:false,rules:[]};S.profile.bot={...B,rules:[...(B.rules||[]),{id:newId(),coin,amt,drop,rise,stop,off:false,hi:null,qty:0,entry:null,short:false}]};save();render();
+   S.profile.bot={...B,on,rules:on?rs.map(wake):rs};save();render();bmsg(on?'Bot on. It checks your rules at the next price update.':'Bot off. Coins it bought stay in your holdings.');if(on){botTick();schedule()}return true}
+  case 'b-add':{const v=id=>num($(id).value),type=$('b-type').value;
+   const r=Core.freshRule({id:newId(),type,coin:$('b-coin').value,amt:v('b-amt'),drop:v('b-drop'),rise:v('b-rise'),fast:v('b-fast'),slow:v('b-slow'),every:$('b-every').value,limit:v('b-limit'),lo:v('b-lo'),top:v('b-top'),steps:v('b-steps'),conf:v('b-conf'),stop:v('b-stop')??0});
+   const bad=Core.ruleError(r);if(bad){bmsg(bad,1);return true}
+   const cost=Core.roundTrip(Core.feesOf(S.profile))*100;
+   if(type==='grid'&&Core.gridGap(r)<=cost){bmsg('Each step is only '+pc(Core.gridGap(r))+' wide, but a buy and a sell cost '+pc(cost)+', so every trade would lose. Use fewer steps or a wider range.',1);return true}
+   const B=S.profile.bot||{on:false,rules:[]};if((B.rules||[]).length>=50){bmsg('You have 50 rules, the most allowed. Remove one first.',1);return true}
+   S.profile.bot={...B,rules:[...(B.rules||[]),r]};save();render();
    bmsg(S.profile.bot.on?'Rule added. The bot is using it now.':'Rule added. Switch the bot on when you are ready.');schedule();return true}
   case 'bt-go':runBT();return true;
  }
@@ -351,17 +356,19 @@ function addCoin(raw,msgEl){
  if(S.profile.watchlist.includes(id)){msgEl.textContent='That coin is already on your list.';return false}
  newCoin=id;S.profile.watchlist=[...S.profile.watchlist,id];msgEl.textContent='Added '+meta(id).name+'. Its price shows on the next update.';save();render();schedule();return true;
 }
+// Works out a trade after costs. Pesos on a buy are the most you spend, fee included.
+function fill(amt,sell,p){const f=Core.feesOf(S.profile),php=$('t-unit').value==='php';return sell?Core.sellQty(php?amt/p:amt,p,f):php?Core.buySpend(amt,p,f):Core.buyQty(amt,p,f)}
 function place(){
  if(!ready)return tmsg('Still loading your saved account.',1);
  const id=$('t-coin').value,sell=$('t-sell').checked,pr=priceOf(id);
  if(!id)return tmsg('Add a coin to your watchlist first.',1);
  if(!(pr.v>0))return tmsg('No price for this coin yet. Type one above to practise with.',1);
  const amt=num($('t-amt').value);if(!(amt>0))return tmsg('Enter how much to '+(sell?'sell.':'buy.'),1);
- const qty=$('t-unit').value==='php'?amt/pr.v:amt,total=qty*pr.v,L=ledger(),h=L.pos[id]?.qty||0;
+ const f=fill(amt,sell,pr.v),{qty,total}=f,L=ledger(),h=L.pos[id]?.qty||0;
  if(!sell&&total>L.cash+1e-6)return tmsg('Not enough practice cash. You have '+php(L.cash)+'.',1);
  if(sell&&qty>h*(1+1e-9)+1e-12)return tmsg('You only hold '+fq(h)+'.',1);
- const m=meta(id),q=sell?Math.min(qty,h):qty;
- const t={id:newId(),coin:id,name:m.name,side:sell?'sell':'buy',qty:q,price:pr.v,total:q*pr.v,at:Date.now(),why:$('t-why').value.trim().slice(0,2000),outcome:'',src:pr.live?'live':'manual'};
+ const m=meta(id),x=sell?Core.sellQty(Math.min(qty,h),pr.v,Core.feesOf(S.profile)):f;
+ const t={id:newId(),coin:id,name:m.name,side:sell?'sell':'buy',qty:x.qty,price:x.price,total:x.total,...(x.fee>0?{fee:x.fee}:{}),at:Date.now(),why:$('t-why').value.trim().slice(0,2000),outcome:'',src:pr.live?'live':'manual'};
  S.trades=S.trades.concat(t);newTrade=t.id;
  const ok=save();render();
  $('t-amt').value='';$('t-why').value='';
@@ -382,8 +389,8 @@ function exportJSON(){
 function csvCell(v){v=String(v??'');if(/^-?\d+(\.\d+)?$/.test(v))return v;return /[",\n\r]/.test(v)||/^[=+\-@]/.test(v)?'"'+(/^[=+\-@]/.test(v)?"'":'')+v.replace(/"/g,'""')+'"':v}
 function csvPrice(n){return n>=1?n.toFixed(2):n.toFixed(12).replace(/0+$/,'').replace(/\.$/,'')}
 function exportCSV(){
- const L=ledger(),rows=[['Date','Side','By','Coin','Amount','Price (PHP)','Total (PHP)','Profit or loss (PHP)','Why','What happened']];
- for(const t of [...S.trades].sort((a,b)=>a.at-b.at))rows.push([new Date(t.at).toLocaleString('en-PH'),t.side,t.bot?'Bot':'You',meta(t.coin).name,t.qty,csvPrice(t.price),t.total.toFixed(2),L.real[t.id]!=null?L.real[t.id].toFixed(2):'',t.why||'',t.outcome||'']);
+ const L=ledger(),rows=[['Date','Side','By','Coin','Amount','Price (PHP)','Total (PHP)','Fee (PHP)','Profit or loss (PHP)','Why','What happened']];
+ for(const t of [...S.trades].sort((a,b)=>a.at-b.at))rows.push([new Date(t.at).toLocaleString('en-PH'),t.side,t.bot?'Bot':'You',meta(t.coin).name,t.qty,csvPrice(t.price),t.total.toFixed(2),(t.fee||0).toFixed(2),L.real[t.id]!=null?L.real[t.id].toFixed(2):'',t.why||'',t.outcome||'']);
  download(`crypto-practice-journal-${stamp()}.csv`,'\ufeff'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv');
  $('b-msg').textContent='Journal saved as a CSV file you can open in Excel or Google Sheets.';
 }
@@ -395,7 +402,7 @@ async function readImport(file){
  if(file.size>5e6){bm.textContent='That file is too big to be a backup from this page.';return}
  let d;try{d=JSON.parse(await readText(file))}catch(e){bm.textContent="That file isn't a backup from this page.";return}
  if(!d||typeof d!=='object'||!Array.isArray(d.trades)||!d.profile){bm.textContent="That file isn't a backup from this page.";return}
- const trades=d.trades.filter(validTrade).map(cleanTrade),skipped=d.trades.length-trades.length;
+ const trades=cleanTrades(d.trades),skipped=d.trades.length-trades.length;
  pendingImport={profile:cleanProfile(d.profile),trades:[...new Map(trades.map(t=>[t.id,t])).values()]};
  bm.innerHTML='';
  const p=document.createElement('span');
@@ -407,21 +414,23 @@ async function readImport(file){
 
 document.addEventListener('click',ev=>{
  const b=ev.target.closest('button');if(!b)return;
+ if(PC.down&&b.getAttribute('role')!=='tab'&&!['b-export','b-csv'].includes(b.id)&&pcBlocked())return;
  if(botClick(b))return;
  if(b.dataset.trade){$('t-coin').value=b.dataset.trade;ticket();render();if(matchMedia('(max-width:959px)').matches)$('ticket').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});$('t-amt').focus({preventScroll:true});return}
  if(b.getAttribute('role')==='tab'){showTab(b.getAttribute('aria-controls'),true);return}
  if(b.dataset.rm){const nm=meta(b.dataset.rm).name;S.profile.watchlist=S.profile.watchlist.filter(x=>x!==b.dataset.rm);if(!S.profile.watchlist.length)editWL=false;save();render();schedule();$('w-msg').className='msg';$('w-msg').textContent='Removed '+nm+'.';return}
  if(b.dataset.q){$('t-unit').value='php';$('t-amt').value=b.dataset.q;ticket();return}
  if(b.dataset.save){const id=b.dataset.save,i=S.trades.findIndex(x=>x.id===id),ta=$('o-'+id);if(i<0||!ta)return;S.trades[i]={...S.trades[i],outcome:ta.value.slice(0,4000)};delete ta.dataset.dirty;save();render();const s=$('n-'+id);if(s)s.textContent='Saved';return}
- if(b.dataset.del){const id=b.dataset.del,t=S.trades.find(x=>x.id===id);if(t&&neededBySell(t)){pendingDel=null;b.textContent='Delete trade';const s=$('n-'+id);if(s)s.textContent='You already sold coins from this buy. Delete the later sell first.';return}if(pendingDel!==id){pendingDel=id;b.textContent='Tap again to delete';setTimeout(()=>{if(pendingDel===id){pendingDel=null;b.textContent='Delete trade'}},4000);return}pendingDel=null;S.trades=S.trades.filter(x=>x.id!==id);save();render();schedule();return}
+ if(b.dataset.del){const id=b.dataset.del,t=S.trades.find(x=>x.id===id);if(t&&Core.neededBySell(S,t)){pendingDel=null;b.textContent='Delete trade';const s=$('n-'+id);if(s)s.textContent='You already sold coins from this buy. Delete the later sell first.';return}if(pendingDel!==id){pendingDel=id;b.textContent='Tap again to delete';setTimeout(()=>{if(pendingDel===id){pendingDel=null;b.textContent='Delete trade'}},4000);return}pendingDel=null;S.trades=S.trades.filter(x=>x.id!==id);save();render();schedule();return}
  switch(b.id){
   case 't-go':place();break;
   case 't-all':{const h=ledger().pos[$('t-coin').value]?.qty||0;$('t-unit').value='coin';$('t-amt').value=h?String(+h.toFixed(10)):'';ticket();break}
   case 'w-edit':editWL=!editWL;render();break;
   case 'p-refresh':fetchPrices(true);break;
   case 's-save':{const v=num($('s-start').value);if(!(v>=0)){$('s-msg').className='msg bad';$('s-msg').textContent='Enter a starting balance in pesos.';break}S.profile.startBalance=v;save();render();$('s-msg').className='msg ok';$('s-msg').textContent='Starting balance saved.';break}
+  case 'f-save':{const fee=num($('f-fee').value),slip=num($('f-slip').value),ok=v=>v!=null&&v>=0&&v<=10;if(!ok(fee)||!ok(slip)){$('f-msg').className='msg bad';$('f-msg').textContent='Enter numbers from 0 to 10%.';break}S.profile.fees={fee,slip};save();render();$('f-msg').className='msg ok';$('f-msg').textContent='Saved. A buy and a sell together now cost about '+pc(Core.roundTrip(S.profile.fees)*100)+'.';break}
   case 's-reset':{if(!pendingReset){pendingReset=true;b.textContent='Tap again to delete all trades';$('r-msg').className='msg';$('r-msg').textContent=S.trades.length?'This deletes '+S.trades.length+' trade'+(S.trades.length===1?'':'s')+'. Save a backup file first if you want to keep them.':'There are no trades to delete yet.';setTimeout(()=>{pendingReset=false;b.textContent='Start over'},5000);break}
-   pendingReset=false;b.textContent='Start over';S.trades=[];openNotes.clear();save();render();$('r-msg').className='msg ok';$('r-msg').textContent='Practice account reset. Your cash is back to '+php(num(S.profile.startBalance)??0)+'.';schedule();break}
+   pendingReset=false;b.textContent='Start over';S.trades=[];S.profile.bot.rules=S.profile.bot.rules.map(Core.freshRule);openNotes.clear();save();render();$('r-msg').className='msg ok';$('r-msg').textContent='Practice account reset. Your cash is back to '+php(num(S.profile.startBalance)??0)+'.';schedule();break}
   case 'b-export':exportJSON();break;
   case 'b-csv':exportCSV();break;
   case 'b-confirm':if(pendingImport){S.profile=pendingImport.profile;S.trades=pendingImport.trades;pendingImport=null;save();render();$('b-msg').textContent='Backup loaded.';$('b-file').value='';schedule()}break;
@@ -429,11 +438,11 @@ document.addEventListener('click',ev=>{
  }
 });
 document.addEventListener('input',e=>{const t=e.target;if(t.dataset?.out)t.dataset.dirty=1;if(['t-amt','t-unit','t-buy','t-sell','t-coin'].includes(t.id))ticket()});
-document.addEventListener('change',e=>{const t=e.target;if(t.id==='t-coin')render();else if(['t-buy','t-sell','t-unit'].includes(t.id))ticket();
- if(t.id==='t-manual'){const id=$('t-coin').value,v=num(t.value);if(!id)return;S.profile.manual={...(S.profile.manual||{})};if(v>0)S.profile.manual[id]=v;else delete S.profile.manual[id];save();render()}
+document.addEventListener('change',e=>{const t=e.target;if(t.id==='t-coin')render();else if(t.id==='b-type'||t.id==='b-coin')ruleForm();else if(['t-buy','t-sell','t-unit'].includes(t.id))ticket();
+ if(t.id==='t-manual'&&!pcBlocked()){const id=$('t-coin').value,v=num(t.value);if(!id)return;S.profile.manual={...(S.profile.manual||{})};if(v>0)S.profile.manual[id]=v;else delete S.profile.manual[id];save();render()}
  if(t.id==='b-file')readImport(t.files?.[0]);
 });
-$('w-form').addEventListener('submit',e=>{e.preventDefault();if(addCoin($('w-id').value,$('w-msg')))$('w-id').value=''});
+$('w-form').addEventListener('submit',e=>{e.preventDefault();if(!pcBlocked()&&addCoin($('w-id').value,$('w-msg')))$('w-id').value=''});
 // A note's body slides in only when you open it, not each time the journal redraws.
 document.addEventListener('click',e=>{const s=e.target.closest?.('details.note>summary');if(s)requestAnimationFrame(()=>{if(s.parentElement.open)replay(s.parentElement,'opening')})});
 document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset?.note){if(d.open)openNotes.add(d.dataset.note);else openNotes.delete(d.dataset.note)}},true);
@@ -463,13 +472,15 @@ function themeColor(){const m=document.querySelector('meta[name=theme-color]');i
 function setTheme(t,store){t=t==='ios'?'ios':'classic';document.documentElement.dataset.theme=t;$('th-'+t).checked=true;if(store)try{localStorage.setItem(LT,t)}catch(e){}themeColor();requestAnimationFrame(drawBT)}
 document.addEventListener('change',e=>{if(e.target.name==='theme')setTheme(e.target.value,true)});
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',themeColor);
-addEventListener('storage',e=>{if(e.key===LS){load();render()}});
+addEventListener('storage',e=>{if(e.key===LS&&!PC.on){load();render()}});
 
 /* ---------- start ---------- */
-load();ready=true;
 setTheme(document.documentElement.dataset.theme,false);
 showTab(tabFromHash());if(location.hash)scrollTo(0,0);
-render();
-if(pricesAt)setP('', 'Showing prices from '+hm(pricesAt)+'. Updating…');
-fetchPrices(false);
+pcFind().then(()=>{
+ if(!PC.on)load();ready=true;render();
+ if(PC.on){for(const e of document.querySelectorAll('[data-web]'))e.hidden=true;for(const e of document.querySelectorAll('[data-pc]'))e.hidden=false;return}
+ if(pricesAt)setP('', 'Showing prices from '+hm(pricesAt)+'. Updating…');
+ fetchPrices(false);
+});
 })();
